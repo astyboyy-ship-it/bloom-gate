@@ -179,6 +179,7 @@ faster in brackets.
 - **The proof checks an exit code, not test honesty.** A test that special-cases its input passes.
 - **Snapshots leave unreachable blobs** in `.git/objects` until `git gc` prunes them; a lock older than
   git's prune window can lose its base tree.
+- **Hooks trust git's stat cache**: an edit made while a snapshot is hashing can be missed; `gate verify` re-hashes all.
 - **One lock per worktree**, stored in that worktree's git dir under `gate/`.
 - **The pre-approved prove rule is an exact path.** Move the clone and `gate hooks --write` must run
   again; a path containing `*`, `(` or `)` is untested against Claude Code's rule parser.

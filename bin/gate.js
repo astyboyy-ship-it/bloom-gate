@@ -101,7 +101,13 @@ function snapshot(r, mode) {
   try {
     if (mode === 'shared') {
       const seed = fs.existsSync(shared) ? shared : path.join(r.gitDir, 'index');
-      if (fs.existsSync(seed)) fs.copyFileSync(seed, idx);
+      if (fs.existsSync(seed)) {
+        // git re-reads a file whose mtime is not older than the index. A copy stamped "now" (macOS,
+        // Linux) would make it trust old stats and miss a same-size edit made in the same second.
+        const sec = Math.floor(fs.statSync(seed).mtimeMs / 1000); // whole seconds: never rounds later
+        fs.copyFileSync(seed, idx);
+        fs.utimesSync(idx, sec, sec);
+      }
     }
     const env = { GIT_INDEX_FILE: idx };
     const add = git(r, ['add', '-A', '--ignore-errors', '--', '.'], env);

@@ -469,3 +469,34 @@ test('a ledger that cannot be read is a GATE_ERROR at Stop, never PROVEN; a torn
   assert.match(l.stderr, /1 unreadable line/);
   assert.deepEqual(JSON.parse(l.stdout).map((x) => x.key), ['seal-docs', 'deny-git-push']);
 });
+
+// ---------- snapshot and git's stat cache ----------
+
+const sleepUntil = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.max(0, ms - Date.now()));
+const gateIndex = (d) => path.join(d, '.git', 'gate', 'index');
+
+test('the gate index keeps the timestamp git gave it when a snapshot changes nothing', () => {
+  const d = repo();
+  init(d);
+  const stamp = () => Math.floor(fs.statSync(gateIndex(d)).mtimeMs / 1000); // the gate keeps whole seconds
+  const before = stamp();
+  sleepUntil(Date.now() + 1200);
+  assert.equal(hook(d, 'stop').status, 2);
+  assert.equal(stamp(), before); // a newer stamp would make git trust stale stats
+});
+
+test('a same-size edit made right after a proof, in the same second, is still seen at Stop', () => {
+  const d = repo();
+  init(d);
+  for (let i = 0; i < 3; i++) {
+    sleepUntil((Math.floor(Date.now() / 1000) + 1) * 1000 + 20); // start of a second
+    write(d, 'src/a.js', 'exports.f = () => 2;\n');
+    assert.equal(run(d, ['prove']).status, 0, `round ${i}`);
+    write(d, 'src/a.js', `exports.f = () => ${7 + i};\n`); // same size; on a fast machine also the same mtime second
+    sleepUntil((Math.floor(Date.now() / 1000) + 1) * 1000 + 20);
+    const s = hook(d, 'stop');
+    assert.equal(s.status, 2, `round ${i}: a tree that was never proved must not be PROVEN`);
+    assert.match(s.stderr, /STALE_PROOF/);
+    hook(d, 'user-prompt');
+  }
+});
