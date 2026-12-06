@@ -237,8 +237,84 @@ test('gate hooks prints a settings block for this install and writes nothing', (
   assert.deepEqual(Object.keys(block.hooks), ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'Stop']);
   const cmd = block.hooks.Stop[0].hooks[0].command;
   assert.ok(cmd.includes(process.execPath.replace(/\\/g, '/')) && cmd.endsWith('gate.js" hook') !== cmd.endsWith("gate.js' hook"), cmd);
-  assert.ok(block.permissions.allow.includes('Bash(node *gate.js* prove)'));
   assert.equal(fs.existsSync(path.join(d, '.claude')), false);
+  // the pre-approved rule is the lock's prove command, character for character, and nothing wider
+  const first = init(d);
+  assert.match(first.stderr, /note: this repo's \.claude settings do not run this install's hooks/);
+  const hint = JSON.parse(fs.readFileSync(lockOf(d), 'utf8')).prove_hint;
+  assert.deepEqual(block.permissions.allow, [`Bash(${hint})`, `PowerShell(${hint})`]);
+  assert.equal(hint, `node "${GATE.replace(/\\/g, '/')}" prove`);
+  assert.doesNotMatch(block.permissions.allow.join(' '), /\*/);
+});
+
+const localSettings = (d) => path.join(d, '.claude', 'settings.local.json');
+
+test('gate hooks --write wires this repo only: settings.local.json, merged, same bytes when repeated', () => {
+  const d = repo();
+  write(d, '.claude/settings.local.json', JSON.stringify({ model: 'haiku', permissions: { allow: ['Bash(npm test)', 'Bash(node *gate.js* prove)'] } }));
+  const a = run(d, ['hooks', '--write']);
+  assert.deepEqual([a.status, a.stdout], [0, `updated: ${localSettings(d)}\n`]);
+  const bytes = fs.readFileSync(localSettings(d));
+  const s = JSON.parse(bytes);
+  const printed = JSON.parse(run(d, ['hooks']).stdout);
+  assert.deepEqual([s.model, s.hooks, s.permissions.allow], ['haiku', printed.hooks, ['Bash(npm test)', ...printed.permissions.allow]]);
+  const b = run(d, ['hooks', '--write']);
+  assert.deepEqual([b.status, b.stdout], [0, `unchanged: ${localSettings(d)}\n`]);
+  assert.deepEqual(fs.readFileSync(localSettings(d)), bytes);
+  assert.deepEqual(fs.readdirSync(path.join(d, '.claude')), ['settings.local.json']); // no temp file, no settings.json
+  const lk = init(d); // wired first, then locked: no wiring note
+  assert.equal(lk.status, 0);
+  assert.doesNotMatch(lk.stderr, /note:/);
+  const fresh = repo();
+  assert.equal(run(fresh, ['hooks', '--write']).stdout, `created: ${localSettings(fresh)}\n`);
+});
+
+test('gate hooks --write refuses: an agent, a locked repo, a wired settings.json, a file it cannot parse', () => {
+  const agent = repo();
+  assert.equal(run(agent, ['hooks', '--write'], { env: { CLAUDECODE: '1' } }).status, 1);
+  assert.equal(fs.existsSync(path.join(agent, '.claude')), false);
+  // locked: refused while the file would be part of the hashed tree, allowed once it is gitignored
+  const locked = repo();
+  spawnSync('git', ['config', 'core.excludesFile', path.join(locked, '.git', 'no-global-ignore')], { cwd: locked });
+  init(locked);
+  const l = run(locked, ['hooks', '--write']);
+  assert.equal(l.status, 1);
+  assert.match(l.stderr, /locked, and \.claude\/settings\.local\.json is not gitignored/);
+  assert.equal(fs.existsSync(path.join(locked, '.claude')), false);
+  const ignoring = repo({ '.gitignore': '.claude/settings.local.json\n' });
+  init(ignoring);
+  const w = run(ignoring, ['hooks', '--write']);
+  assert.deepEqual([w.status, w.stdout, w.stderr], [0, `created: ${localSettings(ignoring)}\n`, '']);
+  assert.match(run(ignoring, ['verify']).stdout, /changed since lock: nothing/);
+  const twice = repo();
+  write(twice, '.claude/settings.json', run(twice, ['hooks']).stdout);
+  const t = run(twice, ['hooks', '--write']);
+  assert.equal(t.status, 1);
+  assert.match(t.stderr, /would run twice/);
+  assert.equal(fs.existsSync(localSettings(twice)), false);
+  assert.doesNotMatch(init(twice).stderr, /note:/); // wired through settings.json counts as wired
+  for (const body of ['{ not json', '[]', '{"hooks":{"Stop":"x"}}']) {
+    const bad = repo();
+    write(bad, '.claude/settings.local.json', body);
+    const r = run(bad, ['hooks', '--write']);
+    assert.equal(r.status, 1, body);
+    assert.match(r.stderr, /Nothing was written/);
+    assert.equal(fs.readFileSync(localSettings(bad), 'utf8'), body);
+  }
+});
+
+test('one install, two repos: locks, rules and logs stay in each repo', () => {
+  const [a, b] = [repo(), repo()];
+  init(a);
+  run(a, ['rule', 'add', 'deny', 'git push']);
+  assert.equal(hook(a, 'stop').status, 2);
+  assert.equal(fs.existsSync(path.join(b, '.git', 'gate')), false);
+  for (const r of [hook(b, 'stop'), hook(b, 'pre-bash', { tool_input: { command: 'git push' } })]) assert.deepEqual([r.status, r.stdout, r.stderr], [0, '', '']);
+  assert.equal(run(b, ['rule', 'list', '--json']).stdout.trim(), '[]');
+  assert.equal(run(b, ['verify']).status, 1); // not locked
+  // a hook fired with repo B as its project never reads repo A's lock, even from A's folder
+  const cross = run(a, ['hook'], { input: event(b, 'stop'), env: { CLAUDE_PROJECT_DIR: b } });
+  assert.deepEqual([cross.status, cross.stderr], [0, '']);
 });
 
 test('hook commands quote awkward paths for Git Bash and POSIX shells', () => {

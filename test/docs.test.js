@@ -15,7 +15,7 @@ const README = read('README.md');
 const CORE = read('src/decide.js');
 const CLI = read('bin/gate.js');
 const RULES = read('src/rules.js');
-const SOURCES = ['src/decide.js', 'src/hooks.js', 'src/rules.js', 'src/ledger.js', 'src/util.js', 'bin/gate.js'];
+const SOURCES = ['src/decide.js', 'src/hooks.js', 'src/rules.js', 'src/ledger.js', 'src/adopt.js', 'src/util.js', 'bin/gate.js'];
 const sorted = (xs) => [...new Set(xs)].sort();
 
 function testTitles() {

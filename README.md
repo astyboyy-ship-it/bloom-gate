@@ -72,13 +72,14 @@ Each is a real assertion kept as a `todo` test, so it shows up in every test run
 
 ## 60-second quickstart
 
-`gate` below means `node /path/to/bloom-gate/bin/gate.js` (Node 20 or newer, git on PATH).
+`gate` below means `node /path/to/bloom-gate/bin/gate.js`; `npm install -g .` in the clone puts `gate` on
+PATH instead (Node 20 or newer, git on PATH). There is no published package.
 
 ```sh
 npm run demo                  # zero-model replay, about 10 s
 cd your-repo                  # any git repo whose proof currently fails
+gate hooks --write            # wires this repo only: .claude/settings.local.json (no flag: just prints)
 gate init --objective "clamp applies its upper bound" --scope src/ --seal test/ --prove "npm test"
-gate hooks                    # prints the .claude/settings.json block; merge it in yourself
 claude                        # work as usual; the agent must run `gate prove` before it can stop
 gate verify                   # the receipt; exit 0 only when PROVEN (add --rerun to re-run the proof)
 gate unlock                   # human only: archives the lock to .git/gate/archive/
@@ -87,7 +88,7 @@ gate unlock                   # human only: archives the lock to .git/gate/archi
 | command | who | what |
 |---|---|---|
 | `gate init` | human (an agent may set a first lock, recorded as such) | runs the proof once, refuses if it already passes (`--allow-green` overrides, humans only) or if it changes files, then locks |
-| `gate hooks` | human | prints the settings block for this install; never writes settings |
+| `gate hooks` | human | prints the settings block for this install; `--write` merges it into this repo's `.claude/settings.local.json`, keeping everything else in it, and writes no other file |
 | `gate hook` | Claude Code | reads a hook payload on stdin; exit 2 blocks, anything else is exit 0 |
 | `gate prove` | agent | runs the proof, records `{ tree, exit }` |
 | `gate verify` | human | recomputes everything from a fresh index; writes no gate state |
@@ -96,12 +97,13 @@ gate unlock                   # human only: archives the lock to .git/gate/archi
 
 Wired hooks: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `Stop`.
 
-**Windows.** Hook commands run in Git Bash; `gate hooks` prints forward-slash paths. Claude Code ignores
-the `permissions.allow` entries in a project's settings until that workspace is trusted (start `claude`
-there interactively once). Until then the agent must be granted `gate prove` another way
-(`--allowedTools "Bash(node *gate.js* prove)"`). The rule matches only the bare command: in a live run
-the agent appended `2>&1 | Out-String`, which needs its own approval, so the block message tells it to
-run the command exactly as written.
+**Permissions.** The block pre-approves one exact command for the Bash and PowerShell tools: the lock's
+own `node "<this install>/bin/gate.js" prove`, with no wildcard. In live runs that command ran unprompted,
+while `node --trace-warnings … prove` and `… prove 2>&1 | Out-String` needed approval, so the block
+message says to run it exactly as written. Claude Code ignores a project's `permissions.allow` until the
+workspace is trusted (start `claude` there once); until then pass the same rule with `--allowedTools`.
+`gate init` prints a note when the repo's `.claude` settings do not run this install. Each repo keeps
+its own `.git/gate/`; nothing is written to user settings. On Windows, hook commands run in Git Bash.
 
 ## Standing rules: say it once
 
@@ -178,6 +180,8 @@ faster in brackets.
 - **Snapshots leave unreachable blobs** in `.git/objects` until `git gc` prunes them; a lock older than
   git's prune window can lose its base tree.
 - **One lock per worktree**, stored in that worktree's git dir under `gate/`.
+- **The pre-approved prove rule is an exact path.** Move the clone and `gate hooks --write` must run
+  again; a path containing `*`, `(` or `)` is untested against Claude Code's rule parser.
 - **Standing rules are not shared**: the ledger is never committed. A `deny` rule has no `Stop` check
   behind it, and the human/agent line is a single environment variable (`CLAUDECODE`).
 - Contents of nested repositories with commits are invisible; only their HEAD is hashed.

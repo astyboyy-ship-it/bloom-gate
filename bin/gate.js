@@ -7,7 +7,8 @@
 //   gate prove            run the proof, record { tree, exit }
 //   gate verify [--rerun] print the receipt; exit 0 only when PROVEN; writes no gate state
 //   gate unlock           humans only: archive the lock
-//   gate hooks            print the .claude/settings.json block for this install
+//   gate hooks [--write]  print the Claude Code settings block for this install, or merge it into
+//                         this repo's .claude/settings.local.json (humans only; src/adopt.js)
 //   gate rule add|drop|list   standing rules that hold in every session (src/ledger.js)
 // Runtime state: <git dir>/gate/ (lock.json, rules.jsonl, log.jsonl, index, archive/).
 const fs = require('node:fs');
@@ -15,7 +16,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { decide, initState, validateState, evaluate } = require('../src/decide');
-const { settings } = require('../src/hooks');
+const { settings, proveCommand } = require('../src/hooks');
+const adopt = require('../src/adopt');
 const { guard, rulesOnly, effective, summary } = require('../src/rules');
 const ledger = require('../src/ledger');
 const { retry, GateError, flags, last, count } = require('../src/util');
@@ -180,6 +182,7 @@ function readLog(r) {
 const readMarker = (r) => (fs.existsSync(markerFile(r)) ? Number(fs.readFileSync(markerFile(r), 'utf8')) || 0 : 0);
 
 const isAgent = () => !!process.env.CLAUDECODE;
+const block = () => settings(process.execPath, path.resolve(__filename), process.platform);
 
 // ---------- commands ----------
 
@@ -200,7 +203,6 @@ function cmdInit(argv) {
     return fail(`the proof changed files: ${diff(r, before.id, after.id).join(', ')}. Gitignore them, then lock again.`);
   if (exit === 0 && !f['allow-green'])
     return fail('the proof already passes, so a later pass would prove nothing. Lock on a failing proof, or pass --allow-green.');
-  const self = path.resolve(__filename).replace(/\\/g, '/');
   const state = initState({
     objective: String(last(f, 'objective', '')),
     by,
@@ -209,7 +211,7 @@ function cmdInit(argv) {
     sealed: (f.seal || []).map(String),
     forbidden: (f.forbid || []).map(String),
     prove,
-    prove_hint: `node "${self}" prove`,
+    prove_hint: proveCommand(path.resolve(__filename)),
     base_tree: before.id,
     base_proof: { exit },
     ...opts,
@@ -219,6 +221,8 @@ function cmdInit(argv) {
   process.stdout.write(
     `locked ${r.root} by ${by}: base=${before.id.slice(0, 10)} proof exit=${exit} scope=${state.scope} sealed=${state.sealed}\n`,
   );
+  const note = adopt.check(r, block());
+  if (note) process.stderr.write(`bloom-gate: note: ${note}\n`);
   return 0;
 }
 
@@ -355,10 +359,21 @@ function cmdUnlock() {
   return 0;
 }
 
-function cmdHooks() {
-  const block = settings(process.execPath, path.resolve(__filename), process.platform);
-  process.stderr.write('Merge this into <repo>/.claude/settings.json. gate never writes settings itself.\n');
-  process.stdout.write(`${JSON.stringify(block, null, 2)}\n`);
+function cmdHooks(argv) {
+  if (!flags(argv).write) {
+    process.stderr.write('Merge this into <repo>/.claude/settings.local.json yourself, or run it again with --write.\n');
+    process.stdout.write(`${JSON.stringify(block(), null, 2)}\n`);
+    return 0;
+  }
+  if (isAgent()) return fail('hooks --write is for humans; refused inside a Claude Code session (CLAUDECODE is set).');
+  const r = mustRepo();
+  // Claude Code git-ignores this file on machines it has set up; then it is not part of the hashed tree.
+  const ignored = git(r, ['check-ignore', '-q', '.claude/settings.local.json']).status === 0;
+  if (!ignored && fs.existsSync(lockFile(r)))
+    return fail('locked, and .claude/settings.local.json is not gitignored, so writing it would count as a forbidden change. Gitignore it, or `gate unlock`, wire, then `gate init`.');
+  const res = adopt.write(r, block());
+  process.stdout.write(`${res.status}: ${res.file}\n`);
+  if (!ignored) process.stderr.write('It names a path on this machine and is not gitignored: add .claude/settings.local.json to .gitignore.\n');
   return 0;
 }
 
