@@ -4,7 +4,8 @@
 //   gate init --objective "..." --scope src/ --seal test/ [--forbid x] [--prove "node --test"]
 //             [--cap 3] [--same-cap 2] [--accept CODE,...]   humans only; refuses a risky spec
 //   gate spec [the init flags] [--json]   the spec a lock enforces (src/spec.js); writes nothing
-//   gate signal [--run] [--prove "cmd"] [--json]   HIT, BORDERLINE or MISS (src/signal.js); writes nothing
+//   gate signal [--run] [--prove "cmd"] [--json]   HIT, BORDERLINE or MISS (src/signal.js); writes no gate
+//                         state (its snapshot can add git objects; --run executes the repo's test command)
 //   gate hook             Claude Code hook: raw JSON on stdin; exit 2 blocks, anything else is 0
 //   gate prove            run the proof, record { tree, exit }
 //   gate verify [--rerun] print the receipt; exit 0 only when PROVEN; writes no gate state
@@ -215,7 +216,16 @@ function cmdHook() {
     // Rules that cannot be read cannot be enforced; say so once to the user, not silently.
     if (led.error && ev.hook_event_name === 'SessionStart')
       process.stdout.write(JSON.stringify({ systemMessage: `Bloom Gate: ${led.error}; standing rules are NOT enforced in this session.` }));
-    return 0;
+    // Nothing to enforce yet, but the gate still guards itself: a session cannot take the first lock,
+    // unlock, or strip CLAUDECODE. Only GATE_TAMPER blocks here; every other call passes unchecked.
+    const out = ev.hook_event_name === 'PreToolUse' ? rulesOnly(r.root, ev, []) : null;
+    if (!out || out.record.codes[0] !== 'GATE_TAMPER') return 0;
+    const hint = 'Only the user takes a lock: draft one with `gate spec` and the init flags, and hand it over.';
+    process.stderr.write(`${out.stderr}\n${hint}`);
+    try {
+      log(r, { session: ev.session_id, ...out.record });
+    } catch {}
+    return 2;
   }
   const stop = ev.hook_event_name === 'Stop';
   // Check the file the OS would write: a link or a Windows short name is resolved first.

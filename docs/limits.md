@@ -1,0 +1,38 @@
+# Hard limits
+
+What Bloom Gate does not do, as precisely as the tests and the live runs allow. The README names the
+first few; this is the full list. The known bypasses, each kept as a `todo` test, are in the README.
+
+- **Claude Code only.** Payload shapes were captured from Claude Code 2.1.334.
+- **A Stop hook that times out lets the stop through** (observed on 2.1.334: a 5 s hook with
+  `timeout: 1`). `gate hooks` sets a 60 s Stop timeout; a repo too large to snapshot in that time fails open.
+- **PROVEN means the proof exited 0 on the stopped tree, not that the proof is good.** A test that
+  special-cases its input passes, and a change no test exercises is PROVEN as long as the proof passes.
+- **A lock lasts until `gate unlock`, across tasks and sessions.** A later task is judged by the same
+  objective and proof; a lock taken green proves no fix at all. Every PROVEN message names the objective,
+  says when the lock was taken green, and says when the lock already proved an earlier tree.
+- **Gitignored paths are invisible** to the tree hash; `UNEXPLAINED_PASS` covers only an ignored-only fix.
+- **The proof inherits its environment.** The hook refuses a changed prove command; it cannot see a
+  variable set outside that command, or a script that runs the proof for the agent.
+- **Snapshots add git objects.** Every snapshot (the hooks, `gate prove`, `gate verify`, `gate signal`)
+  can write objects for content git has not stored yet. They are unreachable, and `git gc` prunes them
+  after its expiry: a lock older than that can lose its base tree, and the gate index can point at
+  pruned objects of uncommitted files. Both end in GATE_ERROR, never in PROVEN.
+- **Hooks trust git's stat cache**: an edit made while a snapshot is hashing can be missed; `gate verify` re-hashes all.
+- **One lock per worktree**, stored in that worktree's git dir under `gate/`. Two sessions in one
+  worktree share it and its count of blocked stops.
+- **The pre-approved prove rule is an exact path.** Move the clone and run `gate hooks --write` again. An
+  install path with `*`, `"`, `$` or a backtick is refused; `(` and `)` are untested in rule syntax.
+- **Spec risks are found by file name** and by what the proof command names: a test named otherwise, or
+  a config the proof reads unnamed (other than the runner files `RUNNER_EDITABLE` lists), is not flagged.
+  The risks are checked when the lock is taken, not again at Stop.
+- **`gate signal` reads package.json and a Makefile only**: a repo with another manifest gets UNKNOWN for
+  dependencies and tops out at BORDERLINE.
+- **The human/agent line is one environment variable** (`CLAUDECODE`). Inside a session the hooks refuse
+  `gate init`, `gate unlock` and commands that name `CLAUDECODE`, even before the first lock; they read
+  the words of a command, so a script or an interpreter that hides those words is not seen.
+- **Standing rules are not shared**: the ledger is never committed. A `deny` rule has no `Stop` check
+  behind it.
+- Contents of nested repositories with commits are invisible; only their HEAD is hashed.
+- **Linux and macOS are tested in CI only**: the tests and the demo pass on the `ubuntu`, `macos` and
+  `windows` runners with Node 20, 22 and 24. The costs and live runs were measured on Windows.

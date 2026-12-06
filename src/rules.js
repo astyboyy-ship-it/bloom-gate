@@ -132,16 +132,37 @@ function effective(state, rules) {
   return { ...state, sealed: [...state.sealed, ...of('seal')], forbidden: [...state.forbidden, ...of('forbid')] };
 }
 
-// Text for SessionStart. Only rules a human wrote are quoted; an agent's are counted.
+// Text for SessionStart. Only rules a human wrote are quoted; an agent's are counted. The key comes
+// first and the value is quoted, so a model cannot read the key as part of the words it must use.
 function context(rules) {
   if (!rules.length) return '';
   const human = rules.filter((r) => r.by === 'human');
-  const lines = human.map((r) => `- ${LABEL[r.kind]}: ${r.value} [${r.key}]`);
+  const lines = human.map((r) => `- [${r.key}] ${LABEL[r.kind]}: ${JSON.stringify(r.value)}`);
   if (human.length < rules.length) lines.push(`- ${rules.length - human.length} more recorded by an agent session: enforced, not quoted here.`);
   return `Standing rules the user set once (${rules.length} active). They hold in every session until the user changes them:\n${lines.join('\n')}`;
 }
 
 const summary = (rules) => `${rules.length} standing (${KINDS.map((k) => `${k} ${rules.filter((r) => r.kind === k).length}`).join(', ')})`;
+
+// What a PROVEN stop proved, said every time: the objective the lock was taken for, and each reason
+// it may mean less than it sounds. A lock lasts until `gate unlock`, so it can outlive its task.
+function provenText(state, tree) {
+  const accepted = Array.isArray(state.accepted) ? state.accepted.filter((x) => typeof x === 'string') : [];
+  const green = !!state.base_proof && state.base_proof.exit === 0;
+  const what = state.objective ? `for "${state.objective}"` : '(the lock has no objective)';
+  const head = `Bloom Gate: PROVEN ${what}: \`${state.prove}\` exited 0 on tree ${tree.id.slice(0, 10)}`;
+  const lines = [`${head}, and every change since the lock stays inside its boundaries.`];
+  if (green) {
+    const named = accepted.includes('PROOF_PASSES') ? ' (accepted at lock as PROOF_PASSES)' : '';
+    lines.push(`- the proof already passed when the lock was taken${named}, so this pass alone proves no fix`);
+  }
+  const others = accepted.filter((x) => !(green && x === 'PROOF_PASSES'));
+  if (others.length) lines.push(`- risks accepted at lock: ${others.join(', ')}`);
+  const first = typeof state.first_proven === 'string' ? state.first_proven : '';
+  if (first && first !== tree.id)
+    lines.push(`- this lock first proved tree ${first.slice(0, 10)}; later work is judged by the same objective`);
+  return lines.join('\n');
+}
 
 const block = (out, tool, code, what, note) => ({
   ...out,
@@ -178,10 +199,10 @@ function guard(state, event, tree, rules) {
     }
   }
   if (start && out.stdout && rules.length) out.stdout += `\n${context(rules)}`;
-  // A PROVEN that rests on risks a human accepted at lock says so, every time.
-  const proven = ev.hook_event_name === 'Stop' && out.record.verdict === 'proven' && Array.isArray(state.accepted);
-  const accepted = proven ? state.accepted.filter((x) => typeof x === 'string') : [];
-  if (accepted.length) out.stdout = JSON.stringify({ systemMessage: `Bloom Gate: PROVEN, with risks the user accepted at lock: ${accepted.join(', ')}` });
+  if (ev.hook_event_name === 'Stop' && out.record.verdict === 'proven') {
+    out.stdout = JSON.stringify({ systemMessage: provenText(state, tree) });
+    out.state.first_proven = typeof state.first_proven === 'string' ? state.first_proven : tree.id;
+  }
   return out;
 }
 

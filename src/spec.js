@@ -13,6 +13,8 @@ const RISKS = {
   SEAL_MATCHES_NOTHING: 'a sealed path matches no file, so it protects nothing yet (a typo?)',
   TESTS_EDITABLE: 'files named like tests are in scope and not sealed, so the agent may edit what the proof runs',
   PROOF_EDITABLE: 'a file the proof command names is in scope and not sealed, so the agent may edit the check itself',
+  RUNNER_EDITABLE:
+    'a file the test runner loads by itself is in scope and not sealed, so the agent may change what tests see',
   PROOF_PASSES: 'the proof passed already when it was locked, so a later pass says nothing about a fix',
 };
 
@@ -20,6 +22,16 @@ const RISKS = {
 // test-*, *.test.*, *_test.*, *-test.*, *.spec.* and the like. Never under a dot-folder (.github/).
 const TEST_NAME = /(^|\/)(tests?|__tests__|specs?)\/|(^|\/)test[._-][^/]*$|[._-](test|spec)\.[^/]+$/i;
 const testLike = (f) => TEST_NAME.test(f) && !f.split('/').some((g) => g.startsWith('.'));
+// Loaded by a test runner without the proof command naming it, and able to change what a sealed test
+// sees: jest.config.*, vitest.config.*, .mocharc*, conftest.py, pytest.ini, anything under __mocks__/.
+const RUNNER_FILE = new RegExp(
+  [
+    '(^|/)(jest|vitest)\\.config\\.[^/]+$',
+    '(^|/)\\.mocharc(\\.[^/]+)?$',
+    '(^|/)(conftest\\.py|pytest\\.ini)$',
+    '(^|/)__mocks__/',
+  ].join('|'),
+);
 
 // What the gate cannot see, whatever a spec says.
 const NOT_CHECKED = [
@@ -113,6 +125,9 @@ function spec(state, rules, files, o = {}) {
     const flagged = new Set(tests);
     risk('SEAL_MATCHES_NOTHING', state.sealed.filter((v) => !covers('sealed', v).length));
     risk('TESTS_EDITABLE', tests);
+    const runner = all.filter((f) => RUNNER_FILE.test(f) && open(f) && !flagged.has(f));
+    for (const f of runner) flagged.add(f);
+    risk('RUNNER_EDITABLE', runner);
     risk('PROOF_EDITABLE', proofFiles(state.prove, all, o.scripts || {}).filter((f) => open(f) && !flagged.has(f)));
     if (state.base_proof && state.base_proof.exit === 0) risk('PROOF_PASSES', [`${state.prove} exited 0`]);
     if (!state.objective) notes.push('no objective given');
@@ -164,4 +179,5 @@ function render(sp) {
   return `${L.join('\n')}\n`;
 }
 
-module.exports = { RISKS, NOT_CHECKED, TEST_NAME, testLike, pathProblem, proofFiles, spec, render, riskLine };
+module.exports = { RISKS, NOT_CHECKED, TEST_NAME, RUNNER_FILE, testLike, pathProblem };
+Object.assign(module.exports, { proofFiles, spec, render, riskLine });

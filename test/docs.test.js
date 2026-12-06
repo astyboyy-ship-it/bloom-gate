@@ -34,15 +34,15 @@ function testTitles() {
   return titles;
 }
 
-test('README reason-code table matches REASON_CODES, and each row names a real test', () => {
-  const rows = README.split('\n').filter((l) => /^\| `[A-Z_]+` \|/.test(l));
-  const codes = rows.map((l) => /^\| `([A-Z_]+)`/.exec(l)[1]);
-  assert.deepEqual(sorted(codes), sorted([...REASON_CODES, ...RULE_CODES]));
+test('docs/reasons.md lists exactly the reason codes, each with a real test; the README names the same codes', () => {
+  const table = rows(read('docs/reasons.md'));
+  assert.deepEqual(sorted(table.map((r) => r[0].replace(/`/g, ''))), sorted([...REASON_CODES, ...RULE_CODES]));
   const titles = testTitles();
-  for (const row of rows) {
-    const name = row.split('|')[3].trim();
-    assert.ok(titles.has(name), `README cites a test that does not exist: "${name}"`);
-  }
+  for (const r of table) assert.ok(titles.has(r[2]), `docs/reasons.md cites a test that does not exist: "${r[2]}"`);
+  const all = lines(README);
+  const at = all.indexOf('## Reason codes');
+  const named = all.slice(at + 1, all.findIndex((l, i) => i > at && l.startsWith('## '))).join(' ').split(/\.\s/)[0];
+  assert.deepEqual(sorted([...named.matchAll(/`([A-Z_]+)`/g)].map((m) => m[1])), sorted([...REASON_CODES, ...RULE_CODES]));
   const body = CORE.split('\n').filter((l) => !l.startsWith('const REASON_CODES')).join('\n');
   for (const code of REASON_CODES) assert.ok(new RegExp(`['\`]${code}\\b`).test(body), `${code} is listed but never emitted`);
   const rules = RULES.split('\n').filter((l) => !l.startsWith('const RULE_CODES')).join('\n');
@@ -118,16 +118,25 @@ test('every file under src/ is checked here, and the README cost figures are the
   for (const n of figures) assert.ok(costs.includes(`| ${n} [`), `README says ${n}; docs/costs.md does not`);
 });
 
-test('README names exactly the OS and Node versions the CI workflow runs', () => {
+test('docs/limits.md names exactly the OS and Node versions the CI workflow runs', () => {
   const yml = read('.github/workflows/test.yml');
   const list = (re) => re.exec(yml)[1].split(',').map((x) => x.trim());
-  const lines = README.split('\n');
-  const at = lines.findIndex((l) => l.includes('tested in CI only'));
-  assert.ok(at >= 0, 'README needs its "tested in CI only" limit');
-  const claim = lines.slice(at, at + 2).join(' ').split('. ')[0];
+  const limits = lines(read('docs/limits.md'));
+  const at = limits.findIndex((l) => l.includes('tested in CI only'));
+  assert.ok(at >= 0, 'docs/limits.md needs its "tested in CI only" limit');
+  const claim = limits.slice(at, at + 2).join(' ').split('. ')[0];
   assert.deepEqual(sorted([...claim.matchAll(/`(\w+)`/g)].map((m) => m[1] + '-latest')), sorted(list(/^\s+os: \[([^\]]+)\]/m)));
   assert.deepEqual(sorted(claim.match(/\b\d\d\b/g)), sorted(list(/^\s+node: \[([^\]]+)\]/m)));
-  assert.doesNotMatch(README + yml, /unverified/i);
+  assert.doesNotMatch(README + limits.join('\n') + yml, /unverified/i);
+});
+
+test('nothing claims that gate signal writes nothing: its snapshot can add git objects, and --run runs the tests', () => {
+  for (const f of ['README.md', 'docs/signal.md', 'src/snapshot.js', 'bin/gate.js']) {
+    const text = read(f).replace(/\s+/g, ' ');
+    assert.doesNotMatch(text, /signal[^.]*writes nothing|writing nothing under \.git/i, f);
+  }
+  assert.match(read('docs/signal.md'), /writes no gate state/);
+  assert.match(read('docs/signal.md').replace(/\s+/g, ' '), /\.git\/objects/);
 });
 
 test('zero dependencies and line budgets', () => {

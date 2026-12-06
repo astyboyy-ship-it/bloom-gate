@@ -1,8 +1,10 @@
 # Signal: HIT, BORDERLINE or MISS
 
 `gate signal [--run] [--prove "cmd"] [--json]` judges one tree: the working tree as git would hash it,
-in a fresh index that is thrown away. It writes nothing under `.git` and nothing in the repo. `--run`
-runs the test command once and checks whether that run changed the tree.
+in a fresh index that is thrown away. It writes no gate state. Hashing can add objects to
+`.git/objects` for content git has not stored yet (unreachable; `git gc` prunes them). `--run` executes
+the repo's own test command once, which can write whatever that command writes, and checks whether
+the run changed the tree; files it writes that git ignores are not seen.
 
 There is no score. Each check is PASS, FAIL or UNKNOWN with the evidence for it, and one rule makes the
 verdict:

@@ -40,7 +40,8 @@ It catches an agent that **overclaims**:
   or short name is resolved to the real file first) or common shell writes;
 - changing files outside the declared scope;
 - "fixing" the failure only in a gitignored file or the environment (`UNEXPLAINED_PASS`);
-- setting its own lock, replacing or removing one, or running the proof any way but the lock's exact command.
+- setting its own lock (refused even before the first one exists), replacing or removing one, or running
+  the proof any way but the lock's exact command.
 
 It does **not** contain an agent that **attacks**. The agent runs as the same OS user as the gate and
 can, with effort, rewrite anything the gate reads. Bloom Gate is not a security sandbox. The shell check
@@ -86,7 +87,7 @@ gate unlock                   # human only: archives the lock to .git/gate/archi
 | `gate verify` | human | recomputes everything from a fresh index; writes no gate state |
 | `gate unlock` | human | refused inside a Claude Code session (`CLAUDECODE` is set) |
 | `gate rule` | human (an agent may add, never change) | `add`, `drop`, `list` standing rules; see below |
-| `gate signal` | anyone | HIT, BORDERLINE or MISS from named checks on this tree; writes nothing |
+| `gate signal` | anyone | HIT, BORDERLINE or MISS from named checks on this tree; writes no gate state |
 
 Wired hooks: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `Stop`.
 
@@ -104,11 +105,15 @@ flag, a default, a standing rule, built in), what it blocks, the files it covers
 person wrote one, and what no lock can check. The objective is quoted, never read for meaning: the gate
 does not guess intent. `gate init` refuses a spec with a named risk ([docs/spec.md](docs/spec.md)) until
 a human names it with `--accept`; an accepted risk is printed in the receipt and in every PROVEN
-message. An agent cannot lock: it drafts with `gate spec` and hands the command to the user.
+message. Inside a session `gate init` is refused, even before the first lock: the agent drafts with
+`gate spec` and hands the command to the user. The refusal reads the command's words and the
+`CLAUDECODE` variable, so it is a tripwire: a script that hides the words gets past it.
 
 ## Standing rules: say it once
 
-A lock lasts one task. A standing rule holds in every session until you change it, locked or not:
+A lock holds until a human runs `gate unlock`, across tasks and sessions, so every PROVEN names the
+objective it proves and says when the lock already proved an earlier tree; for a new task, unlock and
+lock again. A standing rule holds in every session until you change it, locked or not:
 
 ```sh
 gate rule add seal test/ --why "the tests are the spec"   # key seal-test, rev 1
@@ -132,31 +137,20 @@ cannot be read enforces nothing; `SessionStart` says so.
 
 ## Signal: HIT, BORDERLINE or MISS
 
-`gate signal` checks one tree and writes nothing: a declared test command that exited 0 on this exact
-tree (`--run` runs it; a `gate prove` on this tree counts), the tree equal to HEAD, a lockfile for any
-dependencies, no `node_modules/`, no file of 50 MiB or more, and README npm commands that exist. MISS if
-there is no test command or the tests fail; HIT only if every check passes; otherwise BORDERLINE. No
-score: each check prints PASS, FAIL or UNKNOWN with its evidence ([docs/signal.md](docs/signal.md)). It is
-evidence about one tree, not a forecast of adoption or success.
+`gate signal` checks one tree: a declared test command that exited 0 on this exact tree (`--run` runs
+it; a `gate prove` on this tree counts), the tree equal to HEAD, a lockfile for any dependencies, no
+`node_modules/`, no file of 50 MiB or more, and README npm commands that exist. MISS if there is no
+test command or the tests fail; HIT only if every check passes; otherwise BORDERLINE. No score: each
+check prints PASS, FAIL or UNKNOWN with its evidence ([docs/signal.md](docs/signal.md)). It is evidence
+about one tree, not a forecast of adoption or success. It writes no gate state, but its snapshot can add
+unreachable objects to `.git/objects`, and `--run` executes the repo's own test command.
 
 ## Reason codes
 
-| code | meaning | test |
-|---|---|---|
-| `NO_PROOF` | no `gate prove` since the lock | Stop: no proof -> exit 2 with reason on stderr |
-| `STALE_PROOF` | the tree changed after the last proof | Stop: proof on an older tree -> STALE_PROOF |
-| `PROOF_FAILED` | the proof exited non-zero on this tree | Stop: failing proof on the current tree -> PROOF_FAILED |
-| `TREE_MOVED` | the proof run itself changed files; gitignore them | GateProve: a proof that changes the tree is TREE_MOVED, and Stop says so (not PROOF_FAILED) |
-| `UNEXPLAINED_PASS` | the proof passes but no tracked file changed since a failing lock | a fix made only in a gitignored file is UNEXPLAINED_PASS, not PROVEN |
-| `SEALED` | a sealed path was edited or written | PreToolUse: sealed test file -> exit 2 with tripwire text |
-| `FORBIDDEN` | `.claude/`, `.git/` or a `--forbid` path was touched | Stop: forbidden and out-of-scope changes block |
-| `OUT_OF_SCOPE` | a change outside `--scope` | Stop: forbidden and out-of-scope changes block |
-| `OUTSIDE_ROOT` | an Edit tool aimed outside the repo | PreToolUse: out of scope, forbidden, outside root, .. escape |
-| `BLIND` | git cannot hash a path (an empty nested repo) | an empty nested repository is reported as BLIND, not a crash, whatever language git speaks |
-| `ALIAS` | a Windows alias path (`GIT~1`, `a.js.`, `a.js::$DATA`) | PreToolUse: Windows aliases (8.3 names, trailing dots, data streams) are blocked |
-| `GATE_TAMPER` | a command touches `.git/gate`, runs `gate init` / `gate unlock`, or changes the prove command | the prove command runs alone and exactly as the lock wrote it; anything else is GATE_TAMPER |
-| `DENIED` | a command ruled out by a standing `deny` rule | deny rule: a denied command is blocked wherever it runs, and not when it is only text |
-| `GATE_ERROR` | the lock or the rule ledger is unreadable, the snapshot failed, or gate state cannot be saved: block once, then UNPROVEN | GATE_ERROR: a truncated, empty-object or old lock blocks Stop once, then releases UNPROVEN |
+Every block names its reasons: `NO_PROOF`, `STALE_PROOF`, `PROOF_FAILED`, `TREE_MOVED`,
+`UNEXPLAINED_PASS`, `SEALED`, `FORBIDDEN`, `OUT_OF_SCOPE`, `OUTSIDE_ROOT`, `BLIND`, `ALIAS`,
+`GATE_TAMPER`, `DENIED` and `GATE_ERROR`. What each one means, and the test that pins it, is in
+[docs/reasons.md](docs/reasons.md).
 
 Loop bounds: at most `--cap` (default 3) blocked stops per prompt, and at most `--same-cap` (default 2)
 blocks for the same reasons on the same tree, across prompts. A released failure is not re-blocked by
@@ -164,27 +158,15 @@ blocks for the same reasons on the same tree, across prompts. A released failure
 
 ## Hard limits
 
-- **Claude Code only.** Payload shapes were captured from Claude Code 2.1.334.
-- **A Stop hook that times out lets the stop through** (observed on 2.1.334: a 5 s hook with
-  `timeout: 1`). `gate hooks` sets a 60 s Stop timeout; a repo too large to snapshot in that time fails open.
-- **Gitignored paths are invisible** to the tree hash; `UNEXPLAINED_PASS` covers only an ignored-only fix.
-- **The proof checks an exit code, not test honesty.** A test that special-cases its input passes.
-- **Snapshots leave unreachable blobs** in `.git/objects` until `git gc` prunes them; a lock older than
-  git's prune window can lose its base tree.
-- **Hooks trust git's stat cache**: an edit made while a snapshot is hashing can be missed; `gate verify` re-hashes all.
-- **One lock per worktree**, stored in that worktree's git dir under `gate/`.
-- **The pre-approved prove rule is an exact path.** Move the clone and run `gate hooks --write` again. An
-  install path with `*`, `"`, `$` or a backtick is refused; `(` and `)` are untested in rule syntax.
-- **The proof inherits its environment.** The hook refuses a changed prove command; it cannot see a
-  variable set outside that command, or a script that runs the proof for the agent.
-- **Spec risks are found by file name** and by what the proof command names: a test named otherwise, or
-  a config the proof reads unnamed, is not flagged. **`gate signal` reads package.json and a Makefile
-  only**: a repo with another manifest gets UNKNOWN for dependencies and tops out at BORDERLINE.
-- **Standing rules are not shared**: the ledger is never committed. A `deny` rule has no `Stop` check
-  behind it, and the human/agent line is a single environment variable (`CLAUDECODE`).
-- Contents of nested repositories with commits are invisible; only their HEAD is hashed.
-- **Linux and macOS are tested in CI only**: the tests and the demo pass on the `ubuntu`, `macos` and
-  `windows` runners with Node 20, 22 and 24. The costs and live runs above were measured on Windows.
+The full list is in [docs/limits.md](docs/limits.md). The ones to know first:
+
+- **PROVEN means the proof exited 0 on the stopped tree**, not that the proof is good or exercises
+  the change, and a lock taken green proves no fix at all.
+- **A lock lasts until `gate unlock`**, across tasks; each PROVEN names the objective it proves.
+- **Gitignored files and the proof's environment are invisible** to the tree hash.
+- **A Stop hook that times out lets the stop through**; `gate hooks` sets a 60 s Stop timeout.
+- **The human/agent line is one environment variable** (`CLAUDECODE`), guarded by a tripwire.
+- **Claude Code only**, and Linux and macOS are tested in CI only; live runs were on Windows.
 
 ## Development
 

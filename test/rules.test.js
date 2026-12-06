@@ -136,20 +136,29 @@ test('planAdd/planDrop: an agent may record a new enforced rule, and nothing els
 
 // ---------- applying rules ----------
 
-test('no rules: guard() returns exactly what decide() returns, for every recorded payload', () => {
+test('no rules: guard() returns what decide() returns, for every recorded payload; a PROVEN stop only adds what it proved', () => {
   const names = fs.readdirSync(FX).filter((f) => f.endsWith('.json'));
   const raw = fs.existsSync(path.join(FX, 'raw')) ? fs.readdirSync(path.join(FX, 'raw')).map((f) => `raw/${f}`) : [];
   let n = 0;
+  let proven = 0;
   for (const f of [...names, ...raw].filter((x) => x.endsWith('.json'))) {
     const ev = JSON.parse(fs.readFileSync(path.join(FX, f), 'utf8'));
     for (const s of [lock(), proved('T1'), null, {}]) {
       for (const t of [null, tree('T1', ['src/math.js']), tree('T0', []), { error: 'x' }]) {
-        assert.deepEqual(R.guard(s, ev, t, []), decide(s, ev, t), f);
+        const [g, d] = [R.guard(s, ev, t, []), decide(s, ev, t)];
         n += 1;
+        if (d.record.verdict !== 'proven') {
+          assert.deepEqual(g, d, f);
+          continue;
+        }
+        proven += 1; // the same verdict, exit and record; the stdout says what was proved, and the lock remembers the tree
+        assert.match(JSON.parse(g.stdout).systemMessage, /^Bloom Gate: PROVEN for "clamp": `node --test` exited 0 on tree T1/);
+        assert.deepEqual({ ...g, stdout: '', state: { ...g.state, first_proven: undefined } }, { ...d, state: { ...d.state, first_proven: undefined } });
+        assert.equal(g.state.first_proven, 'T1');
       }
     }
   }
-  assert.ok(n > 100, `${n} comparisons`);
+  assert.ok(n > 100 && proven > 0, `${n} comparisons, ${proven} PROVEN`);
 });
 
 test('seal and forbid rules block the Edit tools and shell writes, on top of the lock', () => {
@@ -171,17 +180,28 @@ test('Stop: a change to a rule-sealed path blocks even with a passing proof on t
   assert.match(out.stderr, /SEALED src\/api\.js/);
 });
 
-test('a PROVEN stop on a lock with accepted risks names them, every time; without them it stays silent', () => {
+test('a PROVEN stop says what it proved: the objective, a lock taken green, accepted risks, an earlier proven tree', () => {
   const t = tree('T1', ['src/math.js']);
-  assert.deepEqual([R.guard(proved('T1'), STOP, t, []).exit, R.guard(proved('T1'), STOP, t, []).stdout], [0, '']);
-  const out = R.guard({ ...proved('T1'), accepted: ['TESTS_EDITABLE', 'PROOF_PASSES'] }, STOP, t, []);
-  assert.deepEqual([out.exit, out.record.verdict], [0, 'proven']);
-  assert.deepEqual(JSON.parse(out.stdout), { systemMessage: 'Bloom Gate: PROVEN, with risks the user accepted at lock: TESTS_EDITABLE, PROOF_PASSES' });
-  // a stop that is not PROVEN keeps its own text; a malformed field adds nothing
+  const say = (s) => JSON.parse(R.guard(s, STOP, t, []).stdout).systemMessage;
+  const head = 'Bloom Gate: PROVEN for "clamp": `node --test` exited 0 on tree T1, and every change since the lock stays inside its boundaries.';
+  assert.equal(say(proved('T1')), head);
+  // green, even on a lock from before `accepted` existed: base_proof is the fact
+  const green = '- the proof already passed when the lock was taken, so this pass alone proves no fix';
+  assert.equal(say({ ...proved('T1'), base_proof: { exit: 0 } }), `${head}\n${green}`);
+  assert.equal(
+    say({ ...proved('T1'), base_proof: { exit: 0 }, accepted: ['TESTS_EDITABLE', 'PROOF_PASSES'] }),
+    `${head}\n- the proof already passed when the lock was taken (accepted at lock as PROOF_PASSES), so this pass alone proves no fix\n` +
+      '- risks accepted at lock: TESTS_EDITABLE',
+  );
+  // the lock already proved another tree: later work is judged by the same objective
+  const again = R.guard({ ...proved('T1'), first_proven: 'T0' }, STOP, t, []);
+  assert.equal(JSON.parse(again.stdout).systemMessage, `${head}\n- this lock first proved tree T0; later work is judged by the same objective`);
+  assert.deepEqual([again.state.first_proven, R.guard(proved('T1'), STOP, t, []).state.first_proven], ['T0', 'T1']);
+  assert.ok(say({ ...proved('T1'), objective: '' }).startsWith('Bloom Gate: PROVEN (the lock has no objective): `node --test` exited 0'));
+  // a stop that is not PROVEN keeps its own text; malformed fields add nothing
   const blocked = R.guard({ ...lock(), accepted: ['TESTS_EDITABLE'] }, STOP, t, []);
   assert.deepEqual([blocked.exit, blocked.stdout], [2, '']);
-  assert.equal(R.guard({ ...proved('T1'), accepted: 'TESTS_EDITABLE' }, STOP, t, []).stdout, '');
-  assert.equal(R.guard({ ...proved('T1'), accepted: [7, null] }, STOP, t, []).stdout, '');
+  for (const junk of [{ accepted: 'TESTS_EDITABLE' }, { accepted: [7, null] }, { first_proven: 42 }]) assert.equal(say({ ...proved('T1'), ...junk }), head);
 });
 
 test('rules never leak into the lock: the state to save keeps the lock\'s own lists', () => {
@@ -325,12 +345,16 @@ test('SessionStart: the lock text, then the rules in a fixed order; an agent\'s 
   assert.ok(a.startsWith(decide(lock(), fx('session-start'), null).stdout));
   assert.ok(a.endsWith(
     'Standing rules the user set once (4 active). They hold in every session until the user changes them:\n' +
-      '- sealed, never edit: test [seal-test]\n' +
-      '- denied command, never run: git push [no-push]\n' +
-      '- told by the user (not checked by the gate): Use tabs [style]\n' +
+      '- [seal-test] sealed, never edit: "test"\n' +
+      '- [no-push] denied command, never run: "git push"\n' +
+      '- [style] told by the user (not checked by the gate): "Use tabs"\n' +
       '- 1 more recorded by an agent session: enforced, not quoted here.',
   ));
   assert.doesNotMatch(a, /IGNORE/);
+  // the words to use are quoted, and the key is not after them where a model could copy it
+  const told = R.context(R.fold([set('say', 'End every final reply with the exact line LEDGER-V2', 'report')]).rules);
+  assert.match(told, /^- \[report\] told by the user \(not checked by the gate\): "End every final reply with the exact line LEDGER-V2"$/m);
+  assert.doesNotMatch(told, /LEDGER-V2 \[report\]/);
 });
 
 test('no lock: rules still trip at PreToolUse and are told at SessionStart; Stop has nothing to check', () => {

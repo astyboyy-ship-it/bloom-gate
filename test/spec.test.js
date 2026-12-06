@@ -62,6 +62,18 @@ test('PROOF_EDITABLE names a file the proof runs that the agent may edit, includ
   assert.equal(risk(at('node -e "process.exit(1)"'), 'PROOF_EDITABLE'), undefined);
 });
 
+test('RUNNER_EDITABLE names runner files an agent may edit in scope: config, conftest.py, __mocks__/', () => {
+  const files = ['src/a.js', 'jest.config.js', '.mocharc.yml', 'tests/conftest.py', 'pytest.ini', 'src/__mocks__/fs.js', 'vitest.config.ts', 'src/myjest.config.js.bak', 'docs/conftest.md'];
+  const wide = S.spec(draft({ scope: ['*'], sealed: [] }), [], files);
+  assert.deepEqual(risk(wide, 'RUNNER_EDITABLE').evidence, ['.mocharc.yml', 'jest.config.js', 'pytest.ini', 'src/__mocks__/fs.js', 'vitest.config.ts']);
+  assert.deepEqual(risk(wide, 'TESTS_EDITABLE').evidence, ['tests/conftest.py']); // named once, under the first risk that covers it
+  // out of scope, sealed by the lock, or sealed by a standing rule: no risk
+  assert.equal(risk(S.spec(draft({ scope: ['src/a.js'], sealed: [] }), [], files), 'RUNNER_EDITABLE'), undefined);
+  const sealed = draft({ scope: ['*'], sealed: ['tests/', 'src/__mocks__', 'jest.config.js', '.mocharc.yml', 'pytest.ini'] });
+  assert.deepEqual(risk(S.spec(sealed, [], files), 'RUNNER_EDITABLE').evidence, ['vitest.config.ts']);
+  assert.equal(risk(S.spec(sealed, fold([set('seal', 'vitest.config.ts', 'v')]).rules, files), 'RUNNER_EDITABLE'), undefined);
+});
+
 test('SEAL_MATCHES_NOTHING catches a sealed path that protects nothing; scope and forbid only get a note', () => {
   const sp = S.spec(draft({ sealed: ['tests/'], scope: ['scr/'], forbidden: ['db/'] }), [], FILES);
   assert.deepEqual(risk(sp, 'SEAL_MATCHES_NOTHING').evidence, ['tests/']);

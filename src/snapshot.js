@@ -68,9 +68,11 @@ function cleanStale(gateDir) {
 
 // Hash of the working tree: every file that is not gitignored, tracked or not.
 // mode 'shared': reuse the gate-owned index (fast); 'rebuild': build it from scratch and keep it;
-// 'fresh': build from scratch in a temp file and discard it, writing nothing under .git (verify,
-// signal). Only an index the gate built is reused: the user's own .git/index can carry "assume
-// unchanged" and sparse-checkout marks that would hide edits, so without one 'shared' rebuilds.
+// 'fresh': build from scratch in a temp index and discard it, writing no gate state (verify,
+// signal). Every mode can add objects to .git/objects for content git has not stored yet; they are
+// unreachable, and git gc prunes them. Only an index the gate built is reused: the user's own
+// .git/index can carry "assume unchanged" and sparse-checkout marks that would hide edits, so
+// without a gate index 'shared' builds one from scratch.
 function snapshot(r, mode) {
   const shared = path.join(r.gateDir, 'index');
   if (mode !== 'fresh') {

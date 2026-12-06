@@ -103,6 +103,44 @@ test('only a human locks: inside a session init is refused, and gate spec drafts
   assert.equal(JSON.parse(fs.readFileSync(lockOf(d), 'utf8')).by, 'human');
 });
 
+test('with no lock and no rules, a session still cannot take the first lock, unlock, or strip CLAUDECODE', () => {
+  const d = repo();
+  const bash = (command) => hook(d, 'pre-bash', { tool_input: { command } });
+  const gate = `node "${GATE.replace(/\\/g, '/')}"`;
+  const tamper = [`env -u CLAUDECODE ${gate} init --objective x --scope "*" --accept PROOF_PASSES`, `${gate} init --scope src/`, `CLAUDECODE= ${gate} unlock`, 'unset CLAUDECODE'];
+  for (const c of tamper) {
+    const r = bash(c);
+    assert.equal(r.status, 2, c);
+    assert.match(r.stderr, /GATE_TAMPER/, c);
+    assert.match(r.stderr, /Only the user takes a lock: draft one with `gate spec` and the init flags, and hand it over\.$/, c);
+  }
+  // nothing else is checked until there is a lock or a rule
+  for (const c of [`${gate} spec --scope src/ --seal test/`, 'git push', 'rm -rf .git/hooks', 'echo x > test/a.test.js']) assert.equal(bash(c).status, 0, c);
+  assert.equal(hook(d, 'pre-edit', { file: 'test/a.test.js' }).status, 0);
+  assert.equal(fs.existsSync(lockOf(d)), false);
+  const log = fs.readFileSync(path.join(d, '.git', 'gate', 'log.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(log.map((x) => [x.event, x.verdict, x.codes[0]]), tamper.map(() => ['PreToolUse', 'block', 'GATE_TAMPER']));
+});
+
+test('a PROVEN stop names its objective, says when the lock was taken green (old locks too), and when the lock is reused', () => {
+  const d = repo();
+  write(d, 'src/a.js', 'exports.f = () => 2;\n'); // the proof passes before the lock
+  assert.equal(init(d, ['--accept', 'PROOF_PASSES']).status, 0);
+  const lock = JSON.parse(fs.readFileSync(lockOf(d), 'utf8'));
+  delete lock.accepted; // as a lock written before `accepted` existed
+  fs.writeFileSync(lockOf(d), JSON.stringify(lock));
+  assert.equal(run(d, ['prove']).status, 0);
+  const s = hook(d, 'stop');
+  assert.equal(s.status, 0);
+  const msg = JSON.parse(s.stdout).systemMessage;
+  assert.match(msg, /^Bloom Gate: PROVEN for "f returns 2": `node --test` exited 0 on tree [0-9a-f]{10}, /);
+  assert.match(msg, /\n- the proof already passed when the lock was taken, so this pass alone proves no fix$/);
+  write(d, 'src/a.js', 'exports.f = () => 2; // a later task, same lock\n');
+  assert.equal(run(d, ['prove']).status, 0);
+  const again = JSON.parse(hook(d, 'stop').stdout).systemMessage;
+  assert.ok(again.endsWith(`\n- this lock first proved tree ${lock.base_tree.slice(0, 10)}; later work is judged by the same objective`), again);
+});
+
 test('init refuses a risky spec until a human names the risk; the lock, the receipt and each PROVEN stop carry it', () => {
   const d = repo({ 'src/a.test.js': "require('node:test')('own', () => {});\n" });
   const r = init(d);
@@ -112,14 +150,19 @@ test('init refuses a risky spec until a human names the risk; the lock, the rece
   assert.equal(run(d, ['spec', '--scope', 'src/', '--seal', 'test/']).status, 1); // the draft says the same
   const typo = init(d, ['--accept', 'TEST_EDITABLE']);
   assert.equal(typo.status, 1);
-  assert.match(typo.stderr, /--accept takes SEAL_MATCHES_NOTHING, TESTS_EDITABLE, PROOF_EDITABLE, PROOF_PASSES; not "TEST_EDITABLE"/);
+  assert.match(typo.stderr, /--accept takes SEAL_MATCHES_NOTHING, TESTS_EDITABLE, PROOF_EDITABLE, RUNNER_EDITABLE, PROOF_PASSES; not "TEST_EDITABLE"/);
   assert.equal(init(d, ['--accept', 'tests_editable']).status, 0);
   assert.deepEqual(JSON.parse(fs.readFileSync(lockOf(d), 'utf8')).accepted, ['TESTS_EDITABLE']);
   write(d, 'src/a.js', 'exports.f = () => 2;\n');
   assert.equal(run(d, ['prove']).status, 0);
   const s = hook(d, 'stop');
   assert.equal(s.status, 0);
-  assert.equal(JSON.parse(s.stdout).systemMessage, 'Bloom Gate: PROVEN, with risks the user accepted at lock: TESTS_EDITABLE');
+  assert.equal(
+    JSON.parse(s.stdout).systemMessage,
+    'Bloom Gate: PROVEN for "f returns 2": `node --test` exited 0 on tree ' +
+      `${JSON.parse(fs.readFileSync(lockOf(d), 'utf8')).proved.tree.slice(0, 10)}, and every change since the lock stays inside its boundaries.\n` +
+      '- risks accepted at lock: TESTS_EDITABLE',
+  );
   assert.match(run(d, ['verify']).stdout, /^accepted: {4}TESTS_EDITABLE \(risks a human named at lock\)$/m);
   assert.match(run(d, ['spec']).stdout, /^ {2}TESTS_EDITABLE \(accepted\): /m);
 });
@@ -602,7 +645,7 @@ test('gate rule inside a session: an agent records a new enforced rule, and cann
   }
   assert.deepEqual(fs.readFileSync(rulesFile(d)), bytes);
   const s = hook(d, 'session-start').stdout;
-  assert.match(s, /Use tabs \[style\]/);
+  assert.match(s, /^- \[style\] told by the user \(not checked by the gate\): "Use tabs"$/m);
   assert.match(s, /1 more recorded by an agent session/);
   assert.doesNotMatch(s, /forbid-db|never touch/);
   assert.equal(hook(d, 'pre-edit', { file: 'db/schema.sql' }).status, 2); // enforced all the same
