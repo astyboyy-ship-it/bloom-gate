@@ -74,8 +74,10 @@ test('no "firewall" claims, no real account names in published text', () => {
 
 test('every file under src/ is checked here, and the README cost figures are the ones in docs/costs.md', () => {
   assert.deepEqual(sorted(fs.readdirSync(path.join(ROOT, 'src')).map((f) => `src/${f}`)), sorted(SOURCES.filter((f) => f.startsWith('src/'))));
-  const at = README.split('\n').findIndex((l) => l === '## Measured costs');
-  const summary = README.split('\n').slice(at + 1, at + 4).join(' ');
+  const lines = README.split(/\r?\n/); // a Windows checkout has CRLF line ends
+  const at = lines.indexOf('## Measured costs');
+  assert.ok(at >= 0, 'README needs its "## Measured costs" section');
+  const summary = lines.slice(at + 1, at + 4).join(' ');
   assert.match(summary, /\]\(docs\/costs\.md\)/);
   const costs = read('docs/costs.md');
   const figures = summary.match(/\d[\d.]* m?s\b/g);
