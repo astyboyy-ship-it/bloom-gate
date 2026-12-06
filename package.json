@@ -1,0 +1,14 @@
+{
+  "name": "bloom-gate",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A Claude Code session ends PROVEN only when the proof command passed on the exact tree it stops on; otherwise UNPROVEN.",
+  "license": "MIT",
+  "bin": { "gate": "bin/gate.js" },
+  "scripts": {
+    "test": "node --test",
+    "stress": "node scripts/stress.js",
+    "scrub-fixtures": "node scripts/scrub-fixtures.js"
+  },
+  "engines": { "node": ">=20" }
+}
