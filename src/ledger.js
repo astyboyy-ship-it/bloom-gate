@@ -2,7 +2,7 @@
 // The standing-rule ledger on disk: <git dir>/gate/rules.jsonl, append-only, one JSON entry a line.
 // History is never rewritten; src/rules.js folds it into the active rules. It sits beside the lock,
 // so the same tripwire that guards .git/gate guards it, and it is never part of the hashed tree.
-//   gate rule add <seal|forbid|deny|say> <value> [--key name] [--why "reason"]
+//   gate rule add <seal|forbid|deny|say> <value> [--key name] [--why "reason"] [--replace]
 //   gate rule drop <key>          humans only
 //   gate rule list [--json]       exit 1 when the ledger has unreadable lines
 const fs = require('node:fs');
@@ -37,12 +37,12 @@ function append(r, led, entry) {
   retry(() => fs.appendFileSync(file(r), line));
 }
 
-// Positional words plus --key, --why and --json; anything else starting with -- is an error.
+// Positional words plus --key, --why, --json and --replace; anything else starting with -- is an error.
 function parse(argv) {
-  const a = { pos: [], key: '', why: '', json: false };
+  const a = { pos: [], key: '', why: '', json: false, replace: false };
   for (let i = 0; i < argv.length; i++) {
     const w = argv[i];
-    if (w === '--json') a.json = true;
+    if (w === '--json' || w === '--replace') a[w.slice(2)] = true;
     else if (w === '--key' || w === '--why') a[w.slice(2)] = argv[++i] ?? '';
     else if (w.startsWith('--')) return { error: `unknown option ${w}` };
     else a.pos.push(w);
@@ -61,7 +61,7 @@ function cmd(argv, r, by, log) {
   const [sub, ...rest] = argv;
   const a = parse(rest);
   if (a.error || !['add', 'drop', 'list'].includes(sub))
-    return fail(`${a.error || 'usage'}: gate rule add <seal|forbid|deny|say> <value> [--key k] [--why "..."] | drop <key> | list [--json]`, 64);
+    return fail(`${a.error || 'usage'}: gate rule add <seal|forbid|deny|say> <value> [--key k] [--why "..."] [--replace] | drop <key> | list [--json]`, 64);
   const led = read(r);
   if (led.error) return fail(`${led.error}. Nothing was changed.`);
   const warn = () => (led.bad ? fail(`${led.bad} unreadable line(s) in ${file(r)} were skipped.`) : 0);
@@ -77,7 +77,7 @@ function cmd(argv, r, by, log) {
   }
 
   const [kind, ...value] = a.pos;
-  const p = sub === 'add' ? planAdd(led.rules, kind, value.join(' '), a.key, a.why, by) : planDrop(led.rules, kind, by);
+  const p = sub === 'add' ? planAdd(led.rules, kind, value.join(' '), a.key, a.why, by, a.replace) : planDrop(led.rules, kind, by);
   if (p.action === 'refuse') return fail(p.message);
   if (p.entry) append(r, led, p.entry);
   if (p.action === 'unchanged') out(`unchanged: ${p.rule.key} rev ${p.rule.rev} already says: ${show(p.rule)}`);

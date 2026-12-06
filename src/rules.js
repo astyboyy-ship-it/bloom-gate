@@ -38,7 +38,7 @@ function normalize(kind, rawValue, rawKey, rawWhy) {
     value = value.replace(/\\/g, '/').replace(/^(\.\/)+/, '').replace(/\/+$/, '');
     if (!value || value === '.') return { error: 'name a file or folder inside the repo, not the repo itself' };
     if (/^([a-zA-Z]:|\/)/.test(value) || value.split('/').includes('..')) return { error: 'paths are relative to the repo root, with no ..' };
-    if (/[*?]/.test(value)) return { error: 'no globs: one file or folder per rule' };
+    if (/[*?]/.test(value)) return { error: 'no globs: one file or folder each' };
   } else if (kind === 'deny') {
     if (/["'`$;|&<>()]/.test(value)) return { error: 'a deny rule is plain command words, such as: git push' };
     const words = value.toLowerCase().split(/\s+/);
@@ -98,8 +98,9 @@ function fold(entries) {
 }
 
 // What `gate rule add` does: { action: 'add' | 'supersede' | 'unchanged' | 'refuse', ... }.
-// An agent may record a new enforced rule. Replacing, dropping and `say` text are for humans.
-function planAdd(rules, kind, value, key, why, by) {
+// An agent may record a new enforced rule. Replacing, dropping and `say` text are for humans, and
+// replacing an enforced rule removes a boundary, so it needs replace (--replace) as well.
+function planAdd(rules, kind, value, key, why, by, replace = false) {
   const n = normalize(kind, value, key, why);
   if (n.error) return refuse(n.error);
   if (by !== 'human' && n.kind === 'say') return refuse('a say rule is text placed into future sessions; only a human adds one.');
@@ -109,8 +110,10 @@ function planAdd(rules, kind, value, key, why, by) {
   const old = rules.find((r) => r.key === n.key);
   if (!old) return rules.length >= MAX_ACTIVE ? refuse(`${MAX_ACTIVE} rules are active; drop one first.`) : { action: 'add', entry };
   if (n.derived)
-    return refuse(`key ${n.key} already holds "${old.kind} ${old.value}". Pass --key ${n.key} to replace it, or another --key to add a second rule.`);
+    return refuse(`key ${n.key} already holds "${old.kind} ${old.value}". Pass --key ${n.key}${old.kind === 'say' ? '' : ' --replace'} to replace it, or another --key to add a second rule.`);
   if (by !== 'human') return refuse(`only a human replaces a rule; ${n.key} stays "${old.kind} ${old.value}".`);
+  if (old.kind !== 'say' && !replace)
+    return refuse(`${n.key} is the enforced rule "${old.kind} ${old.value}", and replacing it removes that boundary. Add --replace to confirm.`);
   return { action: 'supersede', old, entry };
 }
 
@@ -175,6 +178,10 @@ function guard(state, event, tree, rules) {
     }
   }
   if (start && out.stdout && rules.length) out.stdout += `\n${context(rules)}`;
+  // A PROVEN that rests on risks a human accepted at lock says so, every time.
+  const proven = ev.hook_event_name === 'Stop' && out.record.verdict === 'proven' && Array.isArray(state.accepted);
+  const accepted = proven ? state.accepted.filter((x) => typeof x === 'string') : [];
+  if (accepted.length) out.stdout = JSON.stringify({ systemMessage: `Bloom Gate: PROVEN, with risks the user accepted at lock: ${accepted.join(', ')}` });
   return out;
 }
 

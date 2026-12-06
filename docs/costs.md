@@ -13,4 +13,5 @@ Linux or macOS.
 | `gate init` (builds the index from scratch, once) | 194 s [125] |
 
 These runs predate the second read of a shell line (`src/shell.js`) and the link resolution of edit
-paths; neither spawns a process, and they have not been re-measured.
+paths in the hooks (neither spawns a process), and the spec check that `gate init` now runs first (three
+`git ls-files` calls). None of them has been re-measured.

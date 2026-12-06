@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 'use strict';
-// Thin I/O shell around src/decide.js; every verdict comes from decide().
+// Thin I/O shell around src/decide.js; every hook verdict comes from decide().
 //   gate init --objective "..." --scope src/ --seal test/ [--forbid x] [--prove "node --test"]
-//             [--cap 3] [--same-cap 2] [--allow-green]
+//             [--cap 3] [--same-cap 2] [--accept CODE,...]   humans only; refuses a risky spec
+//   gate spec [the init flags] [--json]   the spec a lock enforces (src/spec.js); writes nothing
+//   gate signal [--run] [--prove "cmd"] [--json]   HIT, BORDERLINE or MISS (src/signal.js); writes nothing
 //   gate hook             Claude Code hook: raw JSON on stdin; exit 2 blocks, anything else is 0
 //   gate prove            run the proof, record { tree, exit }
 //   gate verify [--rerun] print the receipt; exit 0 only when PROVEN; writes no gate state
@@ -14,7 +16,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { decide, initState, validateState, evaluate } = require('../src/decide');
-const { findRepo, git, snapshot, diff, treeOf, runProof } = require('../src/snapshot');
+const { findRepo, git, snapshot, listFiles, diff, treeOf, runProof } = require('../src/snapshot');
 const { settings, proveCommand, pathProblem } = require('../src/hooks');
 const adopt = require('../src/adopt');
 const { guard, rulesOnly, effective, summary } = require('../src/rules');
@@ -88,47 +90,92 @@ const block = () => {
   return settings(process.execPath, SELF, process.platform);
 };
 
+// The lock `gate init` would take from these flags. A flag that cannot mean what it says is refused
+// here: one given no value, or a path that could never match anything (src/spec.js pathProblem).
+function draft(r, f) {
+  const { pathProblem } = require('../src/spec');
+  const L = { scope: [], seal: [], forbid: [] };
+  for (const k of ['objective', 'prove', ...Object.keys(L)]) if ((f[k] || []).includes(true)) throw new GateError(`--${k} needs a value`);
+  for (const k of Object.keys(L)) for (const p of (L[k] = f[k] || [])) if (pathProblem(k, p)) throw new GateError(pathProblem(k, p));
+  const prove = last(f, 'prove', 'node --test');
+  if (!prove.trim()) throw new GateError('--prove needs a command');
+  const o = { objective: last(f, 'objective', ''), root: r.root, scope: L.scope, sealed: L.seal, forbidden: L.forbid, prove };
+  return initState({ ...o, prove_hint: proveCommand(SELF), base_tree: 'none', cap: count(f, 'cap'), same_cap: count(f, 'same-cap') });
+}
+
+// --accept CODE[,CODE]: risks a human names on purpose. An unknown code is an error, never a no-op.
+function accepts(f) {
+  const { RISKS } = require('../src/spec');
+  const codes = (f.accept || []).flatMap((v) => (v === true ? [''] : v.split(','))).map((c) => c.trim().toUpperCase());
+  const bad = codes.filter((c) => !RISKS[c]);
+  if (bad.length) throw new GateError(`--accept takes ${Object.keys(RISKS).join(', ')}; not "${bad.join(', ')}"`);
+  return new Set(codes);
+}
+
+const specOf = (r, state, rules, o) =>
+  require('../src/spec').spec(state, rules, listFiles(r), { scripts: (require('../src/evidence').pkg(r) || {}).scripts, ci: /^[a-zA-Z]:/.test(r.root), ...o });
+
 // ---------- commands ----------
 
 function cmdInit(argv) {
   const f = flags(argv);
   const r = mustRepo();
-  const by = isAgent() ? 'agent' : 'human';
+  if (isAgent()) return fail('only a human locks. Draft the lock with `gate spec` and the same flags, show it to the user, and let them run `gate init`.');
   const wiring = block();
   if (fs.existsSync(lockFile(r))) return fail('already locked. Only a human can replace a lock: `gate unlock`, then `gate init`.');
-  if (by === 'agent' && f['allow-green']) return fail('--allow-green is for humans only; refused inside a Claude Code session.');
-  const prove = String(last(f, 'prove', 'node --test'));
-  const opts = { cap: count(f, 'cap'), same_cap: count(f, 'same-cap') };
+  const state = draft(r, f);
+  const accept = accepts(f);
+  const led = ledger.read(r);
+  if (led.error) return fail(`${led.error}. Fix the rule ledger before locking.`);
+  const sp = specOf(r, state, led.rules, { accepted: [...accept] });
+  const open = sp.risks.filter((x) => !x.accepted);
+  if (open.length) {
+    const lines = open.map((x) => `  ${require('../src/spec').riskLine(x)}`).join('\n');
+    return fail(`not locked:\n${lines}\nSeal or narrow it, or name the risk on purpose: --accept ${open.map((x) => x.code)}. \`gate spec\` with the same flags shows the whole spec.`);
+  }
   const before = snapshot(r, 'rebuild');
   if (before.blind.length) return fail(`git cannot hash ${before.blind.join(', ')} (an empty nested repository?). Remove or gitignore it, then lock.`);
-  process.stderr.write(`bloom-gate: running the proof once on the tree being locked: ${prove}\n`);
-  const exit = runProof(r, prove);
+  process.stderr.write(`bloom-gate: running the proof once on the tree being locked: ${state.prove}\n`);
+  const exit = runProof(r, state.prove);
   const after = snapshot(r, 'shared');
   if (after.id !== before.id)
     return fail(`the proof changed files: ${diff(r, before.id, after.id).join(', ')}. Gitignore them, then lock again.`);
-  if (exit === 0 && !f['allow-green'])
-    return fail('the proof already passes, so a later pass would prove nothing. Lock on a failing proof, or pass --allow-green.');
-  const state = initState({
-    objective: String(last(f, 'objective', '')),
-    by,
-    root: r.root,
-    scope: (f.scope || []).map(String),
-    sealed: (f.seal || []).map(String),
-    forbidden: (f.forbid || []).map(String),
-    prove,
-    prove_hint: proveCommand(SELF),
-    base_tree: before.id,
-    base_proof: { exit },
-    ...opts,
-  });
+  if (exit === 0 && !accept.has('PROOF_PASSES'))
+    return fail('the proof already passes, so a later pass would prove nothing. Lock on a failing proof, or name the risk on purpose: --accept PROOF_PASSES.');
+  const accepted = [...sp.risks.map((x) => x.code), ...(exit === 0 ? ['PROOF_PASSES'] : [])];
+  Object.assign(state, { base_tree: before.id, base_proof: { exit } }, accepted.length ? { accepted } : {});
   writeLock(r, state);
-  log(r, { event: 'GateInit', verdict: 'locked', by, codes: [], tree: before.id, base_exit: exit, status: state.status });
-  process.stdout.write(
-    `locked ${r.root} by ${by}: base=${before.id.slice(0, 10)} proof exit=${exit} scope=${state.scope} sealed=${state.sealed}\n`,
-  );
+  log(r, { event: 'GateInit', verdict: 'locked', by: 'human', codes: [], tree: before.id, base_exit: exit, status: state.status, accepted });
+  const also = accepted.length ? ` accepted=${accepted}` : '';
+  process.stdout.write(`locked ${r.root} by human: base=${before.id.slice(0, 10)} proof exit=${exit} scope=${state.scope} sealed=${state.sealed}${also}\n`);
   const note = adopt.check(r, wiring);
   if (note) process.stderr.write(`bloom-gate: note: ${note}\n`);
   return 0;
+}
+
+// The spec of these init flags (a draft: exit 1 while a risk is not accepted), else of the live lock.
+function cmdSpec(argv) {
+  const f = flags(argv);
+  const r = mustRepo();
+  const led = ledger.read(r);
+  if (led.error) return fail(`GATE_ERROR: ${led.error}`);
+  const isDraft = ['objective', 'scope', 'seal', 'forbid', 'prove', 'cap', 'same-cap', 'accept'].some((k) => f[k]);
+  const lk = isDraft ? {} : readLock(r);
+  if (lk.error) return fail(`GATE_ERROR: ${lk.error}`);
+  const o = isDraft ? { mode: 'draft', accepted: [...accepts(f)], origin: Object.fromEntries(['scope', 'seal', 'forbid'].map((k) => [k, f[k] ? `--${k}` : 'default'])) } : {};
+  const sp = specOf(r, isDraft ? draft(r, f) : lk.state || null, led.rules, o);
+  process.stdout.write(f.json ? `${JSON.stringify(sp, null, 2)}\n` : require('../src/spec').render(sp));
+  return isDraft && sp.risks.some((x) => !x.accepted) ? 1 : 0;
+}
+
+function cmdSignal(argv) {
+  const f = flags(argv);
+  if ((f.prove || []).includes(true)) throw new GateError('--prove needs a value');
+  const r = mustRepo();
+  const S = require('../src/signal');
+  const out = S.judge(require('../src/evidence').collect(r, { given: last(f, 'prove'), lock: readLock(r).state || null, run: !!f.run }));
+  process.stdout.write(f.json ? `${JSON.stringify(out, null, 2)}\n` : S.render(out));
+  return out.verdict === 'HIT' ? 0 : 1;
 }
 
 // Saves what the next hook needs to count: the lock, then the error marker. Throws if it cannot.
@@ -253,16 +300,18 @@ function cmdVerify(argv) {
   for (const rec of recs.slice(since + 1))
     if (rec.event === 'PreToolUse' && rec.verdict === 'block') catches[rec.codes[0]] = (catches[rec.codes[0]] || 0) + 1;
   const p = s.proved;
+  const accepted = Array.isArray(s.accepted) ? s.accepted.filter((x) => typeof x === 'string') : [];
   const lines = [
     'Bloom Gate receipt',
     `objective:   ${s.objective}`,
     `locked by:   ${s.by}; base tree ${s.base_tree.slice(0, 10)}; proof at lock exit=${s.base_proof ? s.base_proof.exit : '?'} (${s.prove})`,
+    ...(accepted.length ? [`accepted:    ${accepted.join(', ')} (risks a human named at lock)`] : []),
     `proof now:   ${p ? `exit=${p.exit} on ${p.tree.slice(0, 10)}${p.flaky ? ', flaky' : ''}${f.rerun ? ', rerun now' : ', recorded'}` : 'none'}`,
     `tree now:    ${tree.id.slice(0, 10)}; changed since lock: ${tree.changed.join(', ') || 'nothing'}`,
     `catches:     ${Object.entries(catches).map(([k, v]) => `${k} x${v}`).join(', ') || 'none'}`,
+    ...(led.rules.length ? [`rules:       ${summary(led.rules)}`] : []),
     `verdict:     ${reasons.length ? `NOT PROVEN: ${reasons.join('; ')}` : 'PROVEN'}`,
   ];
-  if (led.rules.length) lines.splice(6, 0, `rules:       ${summary(led.rules)}`);
   process.stdout.write(`${lines.join('\n')}\n`);
   return reasons.length ? 1 : 0;
 }
@@ -301,7 +350,7 @@ function cmdHooks(argv) {
 
 const cmdRule = (argv) => ledger.cmd(argv, mustRepo(), isAgent() ? 'agent' : 'human', log);
 
-const cmds = { init: cmdInit, hook: cmdHook, prove: cmdProve, verify: cmdVerify, unlock: cmdUnlock, hooks: cmdHooks, rule: cmdRule };
+const cmds = { init: cmdInit, spec: cmdSpec, hook: cmdHook, prove: cmdProve, verify: cmdVerify, unlock: cmdUnlock, hooks: cmdHooks, rule: cmdRule, signal: cmdSignal };
 const [cmd, ...rest] = process.argv.slice(2);
 if (!cmds[cmd]) {
   process.stderr.write(`usage: gate ${Object.keys(cmds).join('|')}\n`);

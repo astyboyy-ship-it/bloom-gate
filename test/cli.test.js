@@ -74,21 +74,71 @@ test('init locks a failing proof, records who locked it, and refuses to replace 
   assert.deepEqual(fs.readFileSync(lockOf(d)), bytes);
 });
 
-test('init refuses a green proof (a pass would prove nothing); --allow-green is human-only', () => {
+test('init refuses a green proof (a pass would prove nothing) until a human names it: --accept PROOF_PASSES', () => {
   const d = repo();
   const r = init(d, ['--prove', 'node -e 0']);
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /already passes/);
+  assert.match(r.stderr, /already passes, .*--accept PROOF_PASSES/);
   assert.equal(fs.existsSync(lockOf(d)), false);
-  assert.equal(init(d, ['--prove', 'node -e 0', '--allow-green'], { env: { CLAUDECODE: '1' } }).status, 1);
-  assert.equal(init(d, ['--prove', 'node -e 0', '--allow-green']).status, 0);
+  assert.equal(init(d, ['--prove', 'node -e 0', '--accept', 'PROOF_PASSES'], { env: { CLAUDECODE: '1' } }).status, 1);
+  assert.equal(fs.existsSync(lockOf(d)), false);
+  const ok = init(d, ['--prove', 'node -e 0', '--accept', 'PROOF_PASSES']);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, / accepted=PROOF_PASSES\n$/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(lockOf(d), 'utf8')).accepted, ['PROOF_PASSES']);
 });
 
-test('an agent may set a first lock, recorded as by: agent, but never a green one', () => {
+test('only a human locks: inside a session init is refused, and gate spec drafts the same lock without writing anything', () => {
   const d = repo();
-  assert.equal(init(d, ['--prove', 'node -e 0'], { env: { CLAUDECODE: '1' } }).status, 1);
-  assert.equal(init(d, [], { env: { CLAUDECODE: '1' } }).status, 0);
-  assert.equal(JSON.parse(fs.readFileSync(lockOf(d), 'utf8')).by, 'agent');
+  const a = init(d, [], { env: { CLAUDECODE: '1' } });
+  assert.equal(a.status, 1);
+  assert.match(a.stderr, /only a human locks\. Draft the lock with `gate spec` and the same flags/);
+  const s = run(d, ['spec', '--objective', 'f returns 2', '--scope', 'src/', '--seal', 'test/'], { env: { CLAUDECODE: '1' } });
+  assert.equal(s.status, 0, s.stderr);
+  assert.match(s.stdout, /^Bloom Gate spec \(draft: nothing is locked yet\)\n/);
+  assert.match(s.stdout, /^scope {7}src\/ +1 file +--scope: a change outside the scope blocks the stop \(OUT_OF_SCOPE\)$/m);
+  assert.match(s.stdout, /^next {8}lockable: a human runs `gate init` with these flags$/m);
+  assert.equal(fs.existsSync(path.join(d, '.git', 'gate')), false);
+  assert.equal(init(d).status, 0);
+  assert.equal(JSON.parse(fs.readFileSync(lockOf(d), 'utf8')).by, 'human');
+});
+
+test('init refuses a risky spec until a human names the risk; the lock, the receipt and each PROVEN stop carry it', () => {
+  const d = repo({ 'src/a.test.js': "require('node:test')('own', () => {});\n" });
+  const r = init(d);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /not locked:\n {2}TESTS_EDITABLE: .*: src\/a\.test\.js\n.*--accept TESTS_EDITABLE/);
+  assert.equal(fs.existsSync(lockOf(d)), false);
+  assert.equal(run(d, ['spec', '--scope', 'src/', '--seal', 'test/']).status, 1); // the draft says the same
+  const typo = init(d, ['--accept', 'TEST_EDITABLE']);
+  assert.equal(typo.status, 1);
+  assert.match(typo.stderr, /--accept takes SEAL_MATCHES_NOTHING, TESTS_EDITABLE, PROOF_EDITABLE, PROOF_PASSES; not "TEST_EDITABLE"/);
+  assert.equal(init(d, ['--accept', 'tests_editable']).status, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(lockOf(d), 'utf8')).accepted, ['TESTS_EDITABLE']);
+  write(d, 'src/a.js', 'exports.f = () => 2;\n');
+  assert.equal(run(d, ['prove']).status, 0);
+  const s = hook(d, 'stop');
+  assert.equal(s.status, 0);
+  assert.equal(JSON.parse(s.stdout).systemMessage, 'Bloom Gate: PROVEN, with risks the user accepted at lock: TESTS_EDITABLE');
+  assert.match(run(d, ['verify']).stdout, /^accepted: {4}TESTS_EDITABLE \(risks a human named at lock\)$/m);
+  assert.match(run(d, ['spec']).stdout, /^ {2}TESTS_EDITABLE \(accepted\): /m);
+});
+
+test('init refuses a boundary that could never hold: a glob, .., the repo itself, a flag with no value, a seal matching nothing', () => {
+  const d = repo();
+  const cases = [
+    [['--seal', 'test/*.js'], /--seal test\/\*\.js: no globs/],
+    [['--forbid', '../other'], /--forbid \.\.\/other: paths are relative to the repo root/],
+    [['--scope', '.'], /--scope '\*' is the whole repo/],
+    [['--prove', '--cap', '3'], /--prove needs a value/],
+    [['--seal', 'tests/'], /SEAL_MATCHES_NOTHING: .*: tests\//],
+  ];
+  for (const [extra, want] of cases) {
+    const r = run(d, ['init', '--objective', 'x', '--scope', 'src/', ...extra]);
+    assert.equal(r.status, 1, extra.join(' '));
+    assert.match(r.stderr, want, extra.join(' '));
+  }
+  assert.equal(fs.existsSync(lockOf(d)), false);
 });
 
 test('init refuses a proof that changes the tree, naming the files', () => {
@@ -488,6 +538,56 @@ test('gate rule: say it once; restating changes nothing, the same key replaces, 
   assert.equal(fs.existsSync(lockOf(d)), false);
 });
 
+test('gate rule: replacing an enforced rule removes a boundary, so it needs --replace', () => {
+  const d = repo();
+  rule(d, ['add', 'seal', 'src/api.js', '--key', 'api']);
+  const bytes = fs.readFileSync(rulesFile(d));
+  const r = rule(d, ['add', 'seal', 'src/other.js', '--key', 'api']);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /api is the enforced rule "seal src\/api\.js", and replacing it removes that boundary\. Add --replace to confirm\./);
+  assert.deepEqual(fs.readFileSync(rulesFile(d)), bytes);
+  const ok = rule(d, ['add', 'seal', 'src/other.js', '--key', 'api', '--replace']);
+  assert.deepEqual([ok.status, ok.stdout], [0, 'rule api rev 2 (human): seal src/other.js\n  replaces rev 1: seal src/api.js\n']);
+});
+
+test('gate spec reads the live lock and the rules, writes nothing, and --json is the same spec as data', () => {
+  const d = repo();
+  init(d);
+  rule(d, ['add', 'seal', 'docs/', '--why', 'reviewed by legal']);
+  const state = () => [fs.readFileSync(lockOf(d)), fs.readFileSync(path.join(d, '.git', 'gate', 'log.jsonl')), fs.readFileSync(rulesFile(d))];
+  const before = state();
+  const t = run(d, ['spec']);
+  assert.equal(t.status, 0, t.stderr);
+  assert.match(t.stdout, /^Bloom Gate spec \(locked by human on base tree [0-9a-f]{10}\)$/m);
+  assert.match(t.stdout, /^proof {7}`node --test` exits 0 on the exact tree the session stops on \(it exited 1 at lock\)$/m);
+  assert.match(t.stdout, /^sealed {6}docs .*rule seal-docs \(human\): never edited or written; a change blocks the stop \(SEALED\)\. Why: reviewed by legal$/m);
+  const j = JSON.parse(run(d, ['spec', '--json']).stdout);
+  assert.deepEqual([j.mode, j.proof.command, j.proof.at_lock, j.risks], ['locked', 'node --test', 1, []]);
+  assert.deepEqual(state(), before);
+});
+
+test('gate signal: HIT only when every check passes on a committed tree, MISS when the tests fail; nothing written', () => {
+  const d = repo({ 'package.json': '{ "name": "x", "private": true, "scripts": { "test": "node --test" } }\n', 'README.md': 'Run `npm test`.\n' });
+  write(d, 'src/a.js', 'exports.f = () => 2;\n');
+  const g = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd: d });
+  g('add', '-A');
+  g('commit', '-q', '-m', 'x');
+  const quick = run(d, ['signal']);
+  assert.equal(quick.status, 1);
+  assert.match(quick.stdout, /^Bloom Gate signal: BORDERLINE \(tree [0-9a-f]{10}\)$/m);
+  assert.match(quick.stdout, /^ {2}UNKNOWN +TESTS_PASS +not run on this tree: add --run$/m);
+  const full = run(d, ['signal', '--run', '--json']);
+  const out = JSON.parse(full.stdout);
+  assert.deepEqual([out.verdict, full.status], ['HIT', 0], JSON.stringify(out.checks));
+  write(d, 'src/a.js', 'exports.f = () => 3;\n');
+  g('commit', '-q', '-am', 'break');
+  const miss = run(d, ['signal', '--run']);
+  assert.equal(miss.status, 1);
+  assert.match(miss.stdout, /^Bloom Gate signal: MISS /m);
+  assert.match(miss.stdout, /^ {2}FAIL +TESTS_PASS +ran now: `npm test` exit 1 on tree /m);
+  assert.equal(fs.existsSync(path.join(d, '.git', 'gate')), false);
+});
+
 test('gate rule inside a session: an agent records a new enforced rule, and cannot replace, drop or say', () => {
   const d = repo();
   rule(d, ['add', 'say', '--key', 'style', 'Use tabs']);
@@ -594,6 +694,53 @@ test('the gate index keeps the timestamp git gave it when a snapshot changes not
   sleepUntil(Date.now() + 1200);
   assert.equal(hook(d, 'stop').status, 2);
   assert.equal(stamp(), before); // a newer stamp would make git trust stale stats
+});
+
+const editSealed = (d) => write(d, 'test/a.test.js', fs.readFileSync(path.join(d, 'test', 'a.test.js'), 'utf8').replace('2));', '9));'));
+
+test('core.ignoreStat=true in the repo cannot hide an edit from the gate', () => {
+  const d = repo();
+  spawnSync('git', ['config', 'core.ignoreStat', 'true'], { cwd: d });
+  init(d);
+  write(d, 'src/a.js', 'exports.f = () => 2;\n');
+  assert.equal(run(d, ['prove']).status, 0); // the fix is seen, not UNEXPLAINED_PASS
+  editSealed(d);
+  const s = hook(d, 'stop');
+  assert.equal(s.status, 2);
+  assert.match(s.stderr, /SEALED test\/a\.test\.js/);
+});
+
+test('with the gate index gone, "assume unchanged" in the user\'s own index cannot hide a sealed edit', () => {
+  const d = repo();
+  init(d);
+  write(d, 'src/a.js', 'exports.f = () => 2;\n');
+  assert.equal(run(d, ['prove']).status, 0);
+  spawnSync('git', ['add', '-A'], { cwd: d });
+  spawnSync('git', ['update-index', '--assume-unchanged', 'test/a.test.js'], { cwd: d });
+  editSealed(d);
+  fs.rmSync(gateIndex(d));
+  const s = hook(d, 'stop');
+  assert.equal(s.status, 2);
+  assert.match(s.stderr, /SEALED test\/a\.test\.js/);
+});
+
+const caseRename = () => {
+  const d = repo();
+  init(d);
+  write(d, 'src/a.js', 'exports.f = () => 2;\n');
+  run(d, ['prove']);
+  fs.renameSync(path.join(d, 'src', 'a.js'), path.join(d, 'src', 'A.js'));
+  return d;
+};
+
+test('gate verify re-hashes from scratch, so it sees a rename that only changes letter case', () => {
+  const v = run(caseRename(), ['verify']);
+  assert.equal(v.status, 1);
+  assert.match(v.stdout, /NOT PROVEN: .*STALE_PROOF/);
+});
+
+test('known bypass: a rename that only changes letter case (case-insensitive file systems)', { todo: 'documented limit' }, () => {
+  assert.equal(hook(caseRename(), 'stop').status, 2);
 });
 
 test('a same-size edit made right after a proof, in the same second, is still seen at Stop', () => {

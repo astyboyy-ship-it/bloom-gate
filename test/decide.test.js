@@ -207,7 +207,7 @@ test('GateProve: a pass on the unchanged lock tree after a failing lock proof is
   assert.equal(r.exit, 1);
   assert.deepEqual(r.record.codes, ['UNEXPLAINED_PASS']);
   assert.deepEqual(decide(r.state, STOP, tree('T0', [])).record.codes, ['UNEXPLAINED_PASS']);
-  // a lock taken green on purpose (--allow-green) does not trip it
+  // a lock taken green on purpose (--accept PROOF_PASSES) does not trip it
   assert.equal(prove(lock({ base_proof: { exit: 0 } }), 0, 'T0', 'T0').exit, 0);
 });
 

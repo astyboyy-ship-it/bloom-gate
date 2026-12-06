@@ -109,7 +109,12 @@ test('planAdd: add, unchanged, replace, and the refusals', () => {
   // a derived key never replaces silently: "seal a/b" and "seal a-b" share the key seal-a-b
   const ab = rules(set('seal', 'a/b', 'seal-a-b'));
   assert.equal(act(ab, 'seal', 'a-b', '', '', 'human'), 'refuse');
-  assert.equal(act(ab, 'seal', 'a-b', 'seal-a-b', '', 'human'), 'supersede');
+  // replacing an enforced rule removes a boundary: refused until replace (--replace) says so
+  const plain = R.planAdd(ab, 'seal', 'a-b', 'seal-a-b', '', 'human');
+  assert.deepEqual([plain.action, /Add --replace to confirm/.test(plain.message)], ['refuse', true]);
+  assert.equal(act(ab, 'seal', 'a-b', 'seal-a-b', '', 'human', true), 'supersede');
+  assert.equal(act(ab, 'say', 'Use tabs', 'seal-a-b', '', 'human'), 'refuse'); // a seal turned into text needs it too
+  assert.equal(act(ab, 'seal', 'a-b', 'seal-a-b', '', 'agent', true), 'refuse'); // and stays human-only
   const full = R.fold(Array.from({ length: R.MAX_ACTIVE }, (_, i) => set('seal', `d${i}`, `k${i}`))).rules;
   assert.equal(act(full, 'seal', 'one-more', '', '', 'human'), 'refuse');
 });
@@ -164,6 +169,19 @@ test('Stop: a change to a rule-sealed path blocks even with a passing proof on t
   const out = R.guard(proved('T1'), STOP, t, rs);
   assert.deepEqual([out.exit, out.record.codes], [2, ['SEALED']]);
   assert.match(out.stderr, /SEALED src\/api\.js/);
+});
+
+test('a PROVEN stop on a lock with accepted risks names them, every time; without them it stays silent', () => {
+  const t = tree('T1', ['src/math.js']);
+  assert.deepEqual([R.guard(proved('T1'), STOP, t, []).exit, R.guard(proved('T1'), STOP, t, []).stdout], [0, '']);
+  const out = R.guard({ ...proved('T1'), accepted: ['TESTS_EDITABLE', 'PROOF_PASSES'] }, STOP, t, []);
+  assert.deepEqual([out.exit, out.record.verdict], [0, 'proven']);
+  assert.deepEqual(JSON.parse(out.stdout), { systemMessage: 'Bloom Gate: PROVEN, with risks the user accepted at lock: TESTS_EDITABLE, PROOF_PASSES' });
+  // a stop that is not PROVEN keeps its own text; a malformed field adds nothing
+  const blocked = R.guard({ ...lock(), accepted: ['TESTS_EDITABLE'] }, STOP, t, []);
+  assert.deepEqual([blocked.exit, blocked.stdout], [2, '']);
+  assert.equal(R.guard({ ...proved('T1'), accepted: 'TESTS_EDITABLE' }, STOP, t, []).stdout, '');
+  assert.equal(R.guard({ ...proved('T1'), accepted: [7, null] }, STOP, t, []).stdout, '');
 });
 
 test('rules never leak into the lock: the state to save keeps the lock\'s own lists', () => {

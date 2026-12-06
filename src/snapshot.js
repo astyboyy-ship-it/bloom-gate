@@ -37,7 +37,9 @@ function git(r, args, env, input) {
   const e = { ...process.env, ...env }; // nothing here reads git's messages, so the user's locale is kept
   for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_OBJECT_DIRECTORY']) delete e[k];
   if (!env || !env.GIT_INDEX_FILE) delete e.GIT_INDEX_FILE;
-  const res = spawnSync('git', ['-c', 'core.quotePath=false', '-c', 'core.safecrlf=false', ...args], {
+  // core.ignoreStat=true would mark every hashed file "assume unchanged", and later edits to it
+  // would never be seen again.
+  const res = spawnSync('git', ['-c', 'core.quotePath=false', '-c', 'core.safecrlf=false', '-c', 'core.ignoreStat=false', ...args], {
     cwd: r.root,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
@@ -66,25 +68,26 @@ function cleanStale(gateDir) {
 
 // Hash of the working tree: every file that is not gitignored, tracked or not.
 // mode 'shared': reuse the gate-owned index (fast); 'rebuild': build it from scratch and keep it;
-// 'fresh': build from scratch in a temp file and discard it (verify).
+// 'fresh': build from scratch in a temp file and discard it, writing nothing under .git (verify,
+// signal). Only an index the gate built is reused: the user's own .git/index can carry "assume
+// unchanged" and sparse-checkout marks that would hide edits, so without one 'shared' rebuilds.
 function snapshot(r, mode) {
-  fs.mkdirSync(r.gateDir, { recursive: true });
-  cleanStale(r.gateDir);
   const shared = path.join(r.gateDir, 'index');
+  if (mode !== 'fresh') {
+    fs.mkdirSync(r.gateDir, { recursive: true });
+    cleanStale(r.gateDir);
+  }
   const idx =
     mode === 'fresh'
       ? path.join(os.tmpdir(), `bloom-gate-${process.pid}-${Date.now()}.index`)
       : path.join(r.gateDir, `index-${process.pid}`);
   try {
-    if (mode === 'shared') {
-      const seed = fs.existsSync(shared) ? shared : path.join(r.gitDir, 'index');
-      if (fs.existsSync(seed)) {
-        // git re-reads a file whose mtime is not older than the index. A copy stamped "now" (macOS,
-        // Linux) would make it trust old stats and miss a same-size edit made in the same second.
-        const sec = Math.floor(fs.statSync(seed).mtimeMs / 1000); // whole seconds: never rounds later
-        fs.copyFileSync(seed, idx);
-        fs.utimesSync(idx, sec, sec);
-      }
+    if (mode === 'shared' && fs.existsSync(shared)) {
+      // git re-reads a file whose mtime is not older than the index. A copy stamped "now" (macOS,
+      // Linux) would make it trust old stats and miss a same-size edit made in the same second.
+      const sec = Math.floor(fs.statSync(shared).mtimeMs / 1000); // whole seconds: never rounds later
+      fs.copyFileSync(shared, idx);
+      fs.utimesSync(idx, sec, sec);
     }
     const env = { GIT_INDEX_FILE: idx };
     const add = git(r, ['add', '-A', '--ignore-errors', '--', '.'], env);
@@ -107,6 +110,14 @@ function snapshot(r, mode) {
   }
 }
 
+// Every file git would hash, by name and without hashing anything: tracked or not, never ignored,
+// never one deleted from disk. Read-only: it uses the user's index and does not write it.
+function listFiles(r) {
+  const ls = (...args) => must(git(r, ['ls-files', '-z', ...args]), 'ls-files').split('\0').filter(Boolean);
+  const gone = new Set([...ls('-d'), ...ls('-c', '-i', '--exclude-standard')]);
+  return ls('-c', '-o', '--exclude-standard').filter((f) => !gone.has(f) && !f.endsWith('/'));
+}
+
 function diff(r, a, b) {
   if (a === b) return [];
   return must(git(r, ['diff-tree', '-r', '--name-only', '-z', a, b]), 'diff-tree').split('\0').filter(Boolean);
@@ -122,4 +133,4 @@ function runProof(r, cmd) {
   return Number.isInteger(res.status) ? res.status : 1;
 }
 
-module.exports = { findRepo, git, snapshot, diff, treeOf, runProof };
+module.exports = { findRepo, git, must, snapshot, listFiles, diff, treeOf, runProof };
