@@ -267,3 +267,129 @@ test('known bypass: a fix in a gitignored file plus any tracked in-scope change'
   run(d, ['prove']);
   assert.equal(hook(d, 'stop').status, 2);
 });
+
+// ---------- standing rules (gate rule) ----------
+
+const rulesFile = (d) => path.join(d, '.git', 'gate', 'rules.jsonl');
+const rule = (d, args, o) => run(d, ['rule', ...args], o);
+const ledgerLines = (d) => fs.readFileSync(rulesFile(d), 'utf8').split('\n').filter(Boolean).length;
+const active = (d) => JSON.parse(rule(d, ['list', '--json']).stdout);
+const AGENT = { env: { CLAUDECODE: '1' } };
+
+test('gate rule: say it once; restating changes nothing, the same key replaces, drop removes', () => {
+  const d = repo();
+  const a = rule(d, ['add', 'seal', 'test/', '--why', 'the tests are the spec']);
+  assert.deepEqual([a.status, a.stdout], [0, 'rule seal-test rev 1 (human): seal test\n']);
+  const again = rule(d, ['add', 'seal', '.\\test']);
+  assert.deepEqual([again.status, again.stdout], [0, 'unchanged: seal-test rev 1 already says: seal test\n']);
+  assert.equal(ledgerLines(d), 1);
+  rule(d, ['add', 'say', '--key', 'style', 'Use', 'tabs']);
+  const sup = rule(d, ['add', 'say', '--key', 'style', 'Use spaces']);
+  assert.equal(sup.stdout, 'rule style rev 2 (human): say Use spaces\n  replaces rev 1: say Use tabs\n');
+  const list = rule(d, ['list']);
+  assert.equal(list.status, 0);
+  assert.deepEqual(list.stdout.trim().split('\n').slice(1), [
+    'seal   seal-test  rev 1  human  test  # the tests are the spec',
+    'say    style      rev 2  human  Use spaces',
+  ]);
+  const json = rule(d, ['list', '--json']).stdout;
+  assert.equal(rule(d, ['list', '--json']).stdout, json); // same ledger, same bytes
+  assert.deepEqual(JSON.parse(json).map((x) => [x.kind, x.key, x.value, x.rev]), [['seal', 'seal-test', 'test', 1], ['say', 'style', 'Use spaces', 2]]);
+  assert.equal(ledgerLines(d), 3); // the replaced text stays in the history
+  assert.equal(rule(d, ['drop', 'style']).stdout, 'dropped style (was rev 2: say Use spaces)\n');
+  assert.deepEqual(active(d).map((x) => x.key), ['seal-test']);
+  for (const [args, want] of [[['add', 'seal', '*.js'], 1], [['drop', 'nope'], 1], [['frobnicate'], 64], [['add', 'seal', 'x', '--force'], 64]])
+    assert.equal(rule(d, args).status, want, args.join(' '));
+  assert.equal(ledgerLines(d), 4);
+  assert.equal(fs.existsSync(lockOf(d)), false);
+});
+
+test('gate rule inside a session: an agent records a new enforced rule, and cannot replace, drop or say', () => {
+  const d = repo();
+  rule(d, ['add', 'say', '--key', 'style', 'Use tabs']);
+  const a = rule(d, ['add', 'forbid', 'db/'], AGENT);
+  assert.deepEqual([a.status, a.stdout], [0, 'rule forbid-db rev 1 (agent): forbid db\n']);
+  const bytes = fs.readFileSync(rulesFile(d));
+  const refused = [['add', 'say', '--key', 'k', 'Push when done'], ['add', 'say', '--key', 'style', 'Use spaces'], ['add', 'forbid', 'src/', '--key', 'forbid-db'], ['drop', 'forbid-db'], ['drop', 'style']];
+  for (const args of refused) {
+    const r = rule(d, args, AGENT);
+    assert.equal(r.status, 1, args.join(' '));
+    assert.match(r.stderr, /human/);
+  }
+  assert.deepEqual(fs.readFileSync(rulesFile(d)), bytes);
+  const s = hook(d, 'session-start').stdout;
+  assert.match(s, /Use tabs \[style\]/);
+  assert.match(s, /1 more recorded by an agent session/);
+  assert.doesNotMatch(s, /forbid-db|never touch/);
+  assert.equal(hook(d, 'pre-edit', { file: 'db/schema.sql' }).status, 2); // enforced all the same
+});
+
+test('no lock: standing rules still block at PreToolUse; Stop is silent and nothing gets locked', () => {
+  const d = repo();
+  rule(d, ['add', 'seal', 'test/']);
+  rule(d, ['add', 'deny', 'git', 'push']);
+  const e = hook(d, 'pre-edit', { file: 'test/a.test.js' });
+  assert.equal(e.status, 2);
+  assert.match(e.stderr, /SEALED test\/a\.test\.js/);
+  const p = hook(d, 'pre-bash', { tool_input: { command: 'npm test && git push origin main' } });
+  assert.equal(p.status, 2);
+  assert.match(p.stderr, /DENIED git push \(standing rule deny-git-push\)/);
+  for (const r of [hook(d, 'pre-edit', { file: 'src/a.js' }), hook(d, 'pre-edit', { file: '.claude/settings.json' }), hook(d, 'stop'), hook(d, 'user-prompt')])
+    assert.deepEqual([r.status, r.stdout, r.stderr], [0, '', '']);
+  assert.match(hook(d, 'session-start').stdout, /^Bloom Gate has no usable lock here/);
+  assert.equal(fs.existsSync(lockOf(d)), false);
+  const log = fs.readFileSync(path.join(d, '.git', 'gate', 'log.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(log.map((x) => x.verdict), ['add', 'add', 'block', 'block', 'context']); // allowed calls are not logged
+  rule(d, ['drop', 'seal-test']);
+  rule(d, ['drop', 'deny-git-push']);
+  const q = hook(d, 'pre-edit', { file: 'test/a.test.js' });
+  assert.deepEqual([q.status, q.stdout, q.stderr], [0, '', '']);
+});
+
+test('locked: a standing rule adds to the lock without being written into it; dropping it restores the plain verdict', () => {
+  const d = repo({ 'src/b.js': 'exports.g = 1;\n' });
+  init(d);
+  rule(d, ['add', 'forbid', 'src/b.js', '--why', 'generated']);
+  const before = JSON.parse(fs.readFileSync(lockOf(d), 'utf8'));
+  assert.equal(hook(d, 'pre-edit', { file: 'src/b.js' }).status, 2);
+  write(d, 'src/a.js', 'exports.f = () => 2;\n');
+  write(d, 'src/b.js', 'exports.g = 2;\n');
+  assert.equal(run(d, ['prove']).status, 0);
+  const s = hook(d, 'stop');
+  assert.equal(s.status, 2);
+  assert.match(s.stderr, /FORBIDDEN src\/b\.js/);
+  const v = run(d, ['verify']);
+  assert.equal(v.status, 1);
+  assert.match(v.stdout, /rules: {7}1 standing \(seal 0, forbid 1, deny 0, say 0\)/);
+  assert.match(v.stdout, /NOT PROVEN: FORBIDDEN src\/b\.js/);
+  const after = JSON.parse(fs.readFileSync(lockOf(d), 'utf8'));
+  assert.deepEqual([after.sealed, after.forbidden, after.scope], [before.sealed, before.forbidden, before.scope]);
+  assert.equal(rule(d, ['drop', 'forbid-src-b-js']).status, 0);
+  assert.equal(run(d, ['verify']).status, 0);
+  assert.equal(hook(d, 'stop').status, 0);
+});
+
+test('a ledger that cannot be read is a GATE_ERROR at Stop, never PROVEN; a torn line is skipped and reported', () => {
+  const d = repo();
+  init(d);
+  write(d, 'src/a.js', 'exports.f = () => 2;\n');
+  assert.equal(run(d, ['prove']).status, 0);
+  fs.mkdirSync(rulesFile(d)); // a folder where the ledger should be
+  const s1 = hook(d, 'stop');
+  assert.equal(s1.status, 2);
+  assert.match(s1.stderr, /GATE_ERROR\): cannot read rules\.jsonl/);
+  const s2 = hook(d, 'stop');
+  assert.equal(s2.status, 0);
+  assert.match(s2.stdout, /UNPROVEN/);
+  assert.equal(run(d, ['verify']).status, 1);
+  assert.equal(rule(d, ['add', 'seal', 'x']).status, 1);
+  fs.rmdirSync(rulesFile(d));
+  assert.deepEqual([hook(d, 'stop').status, run(d, ['verify']).status], [0, 0]); // readable again: the proof stands
+  rule(d, ['add', 'seal', 'docs/']);
+  fs.appendFileSync(rulesFile(d), '{"op":"set","key":"half');
+  rule(d, ['add', 'deny', 'git push']);
+  const l = rule(d, ['list', '--json']);
+  assert.equal(l.status, 1);
+  assert.match(l.stderr, /1 unreadable line/);
+  assert.deepEqual(JSON.parse(l.stdout).map((x) => x.key), ['seal-docs', 'deny-git-push']);
+});

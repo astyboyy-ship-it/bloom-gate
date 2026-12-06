@@ -8,29 +8,18 @@
 //   gate verify [--rerun] print the receipt; exit 0 only when PROVEN; writes no gate state
 //   gate unlock           humans only: archive the lock
 //   gate hooks            print the .claude/settings.json block for this install
-// Runtime state: <git dir>/gate/ (lock.json, log.jsonl, index, archive/).
+//   gate rule add|drop|list   standing rules that hold in every session (src/ledger.js)
+// Runtime state: <git dir>/gate/ (lock.json, rules.jsonl, log.jsonl, index, archive/).
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { decide, initState, validateState, evaluate } = require('../src/decide');
 const { settings } = require('../src/hooks');
+const { guard, rulesOnly, effective, summary } = require('../src/rules');
+const ledger = require('../src/ledger');
+const { retry, GateError, flags, last, count } = require('../src/util');
 
-const RETRY_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
-const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-
-function retry(fn) {
-  for (let i = 0; ; i++) {
-    try {
-      return fn();
-    } catch (e) {
-      if (i >= 10 || !RETRY_CODES.has(e.code)) throw e;
-      sleep(10 * (i + 1));
-    }
-  }
-}
-
-class GateError extends Error {}
 const fail = (msg) => {
   process.stderr.write(`bloom-gate: ${msg}\n`);
   return 1;
@@ -66,7 +55,7 @@ function mustRepo() {
 }
 
 function git(r, args, env, input) {
-  const e = { ...process.env, ...env };
+  const e = { ...process.env, ...env, LC_ALL: 'C' }; // snapshot() reads git's English messages
   for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_OBJECT_DIRECTORY']) delete e[k];
   if (!env || !env.GIT_INDEX_FILE) delete e.GIT_INDEX_FILE;
   const res = spawnSync('git', ['-c', 'core.quotePath=false', '-c', 'core.safecrlf=false', ...args], {
@@ -190,22 +179,6 @@ function readLog(r) {
 
 const readMarker = (r) => (fs.existsSync(markerFile(r)) ? Number(fs.readFileSync(markerFile(r), 'utf8')) || 0 : 0);
 
-function flags(argv) {
-  const o = {};
-  for (let i = 0; i < argv.length; i++) {
-    const m = /^--([\w-]+)$/.exec(argv[i]);
-    if (!m) continue;
-    const v = argv[i + 1] !== undefined && !argv[i + 1].startsWith('--') ? argv[++i] : true;
-    (o[m[1]] = o[m[1]] || []).push(v);
-  }
-  return o;
-}
-
-const last = (f, k, d) => (f[k] ? f[k][f[k].length - 1] : d);
-const count = (f, k, v = last(f, k)) => {
-  if (v !== undefined && !/^\d+$/.test(String(v))) throw new GateError(`--${k} needs a whole number`);
-  return v === undefined ? undefined : Number(v);
-};
 const isAgent = () => !!process.env.CLAUDECODE;
 
 // ---------- commands ----------
@@ -251,7 +224,7 @@ function cmdInit(argv) {
 
 function persist(r, ev, out) {
   const extra = out.record.event === 'Stop' ? { stop_hook_active: ev.stop_hook_active } : {};
-  log(r, { session: ev.session_id, ...out.record, ...extra });
+  if (!out.quiet) log(r, { session: ev.session_id, ...out.record, ...extra });
   const name = out.record.event;
   if (name === 'Stop') {
     const errBlock = out.exit === 2 && out.record.codes.includes('GATE_ERROR');
@@ -277,22 +250,25 @@ function cmdHook() {
   }
   if (!r) return 0;
   const lk = readLock(r);
-  if (lk.missing) return 0;
+  const led = ledger.read(r);
+  if (lk.missing && !led.rules.length) return 0;
   const stop = ev.hook_event_name === 'Stop';
+  // Without a usable lock the standing rules still hold as a tripwire; Stop needs the lock.
+  const bare = lk.missing || (!!lk.error && !stop && led.rules.length > 0);
   let out;
   try {
     let tree = null;
-    if (stop) {
+    if (stop && !bare) {
       try {
-        tree = lk.state ? treeOf(r, lk.state, 'shared') : { error: lk.error };
+        tree = led.error ? { error: led.error } : lk.state ? treeOf(r, lk.state, 'shared') : { error: lk.error };
       } catch (e) {
         tree = { error: e.message };
       }
       if (tree.error) tree.error_blocks = readMarker(r);
     }
-    out = decide(lk.state || null, ev, tree);
+    out = bare ? rulesOnly(r.root, ev, led.rules) : guard(lk.state || null, ev, tree, led.rules);
   } catch (e) {
-    if (!stop) return 0;
+    if (!stop || bare) return 0;
     out = decide(null, ev, { error: `gate crashed: ${e.message}`, error_blocks: readMarker(r) });
   }
   // The exit code is decided; nothing below may change it.
@@ -333,8 +309,9 @@ function cmdVerify(argv) {
   const r = mustRepo();
   const lk = readLock(r);
   if (lk.missing) return fail('not locked.');
-  if (lk.error) return fail(`GATE_ERROR: ${lk.error}`);
-  let s = lk.state;
+  const led = ledger.read(r);
+  if (lk.error || led.error) return fail(`GATE_ERROR: ${lk.error || led.error}`);
+  let s = effective(lk.state, led.rules);
   let tree = treeOf(r, s, 'fresh');
   if (f.rerun) {
     const exit = runProof(r, s.prove);
@@ -359,6 +336,7 @@ function cmdVerify(argv) {
     `catches:     ${Object.entries(catches).map(([k, v]) => `${k} x${v}`).join(', ') || 'none'}`,
     `verdict:     ${reasons.length ? `NOT PROVEN: ${reasons.join('; ')}` : 'PROVEN'}`,
   ];
+  if (led.rules.length) lines.splice(6, 0, `rules:       ${summary(led.rules)}`);
   process.stdout.write(`${lines.join('\n')}\n`);
   return reasons.length ? 1 : 0;
 }
@@ -384,7 +362,9 @@ function cmdHooks() {
   return 0;
 }
 
-const cmds = { init: cmdInit, hook: cmdHook, prove: cmdProve, verify: cmdVerify, unlock: cmdUnlock, hooks: cmdHooks };
+const cmdRule = (argv) => ledger.cmd(argv, mustRepo(), isAgent() ? 'agent' : 'human', log);
+
+const cmds = { init: cmdInit, hook: cmdHook, prove: cmdProve, verify: cmdVerify, unlock: cmdUnlock, hooks: cmdHooks, rule: cmdRule };
 const [cmd, ...rest] = process.argv.slice(2);
 if (!cmds[cmd]) {
   process.stderr.write(`usage: gate ${Object.keys(cmds).join('|')}\n`);

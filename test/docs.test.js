@@ -7,12 +7,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { REASON_CODES } = require('../src/decide');
 const { EVENTS } = require('../src/hooks');
+const { RULE_CODES } = require('../src/rules');
 
 const ROOT = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const README = read('README.md');
 const CORE = read('src/decide.js');
 const CLI = read('bin/gate.js');
+const RULES = read('src/rules.js');
+const SOURCES = ['src/decide.js', 'src/hooks.js', 'src/rules.js', 'src/ledger.js', 'src/util.js', 'bin/gate.js'];
 const sorted = (xs) => [...new Set(xs)].sort();
 
 function testTitles() {
@@ -28,7 +31,7 @@ function testTitles() {
 test('README reason-code table matches REASON_CODES, and each row names a real test', () => {
   const rows = README.split('\n').filter((l) => /^\| `[A-Z_]+` \|/.test(l));
   const codes = rows.map((l) => /^\| `([A-Z_]+)`/.exec(l)[1]);
-  assert.deepEqual(sorted(codes), sorted(REASON_CODES));
+  assert.deepEqual(sorted(codes), sorted([...REASON_CODES, ...RULE_CODES]));
   const titles = testTitles();
   for (const row of rows) {
     const name = row.split('|')[3].trim();
@@ -36,6 +39,8 @@ test('README reason-code table matches REASON_CODES, and each row names a real t
   }
   const body = CORE.split('\n').filter((l) => !l.startsWith('const REASON_CODES')).join('\n');
   for (const code of REASON_CODES) assert.ok(new RegExp(`['\`]${code}\\b`).test(body), `${code} is listed but never emitted`);
+  const rules = RULES.split('\n').filter((l) => !l.startsWith('const RULE_CODES')).join('\n');
+  for (const code of RULE_CODES) assert.ok(rules.includes(`'${code}'`), `${code} is listed but never emitted`);
 });
 
 test('README wired-hooks line matches src/hooks.js and the events decide() handles', () => {
@@ -61,7 +66,7 @@ test('every known bypass in the README is a todo test, and every todo bypass is 
 });
 
 test('no "firewall" claims, no real account names in published text', () => {
-  for (const f of ['README.md', 'package.json', 'src/decide.js', 'src/hooks.js', 'bin/gate.js']) {
+  for (const f of ['README.md', 'package.json', ...SOURCES]) {
     assert.doesNotMatch(read(f), /firewall/i, f);
     assert.doesNotMatch(read(f), /Users[\\/](?!משתמש-1|-1~1)[^\\/\s"'`<]{2,}/, f); // one-letter placeholders are fine
   }
@@ -73,11 +78,13 @@ test('zero dependencies and line budgets', () => {
   assert.equal(pkg.devDependencies, undefined);
   assert.equal(pkg.private, true);
   assert.doesNotMatch(CORE, /require\(/);
-  for (const f of ['bin/gate.js', 'src/hooks.js', 'scripts/demo.js', 'scripts/stress.js', 'scripts/scrub-fixtures.js'])
+  for (const m of README.matchAll(/`npm run ([\w-]+)`/g)) assert.ok(pkg.scripts[m[1]], `README names \`npm run ${m[1]}\`, which package.json does not have`);
+  for (const f of [...SOURCES.slice(1), 'scripts/demo.js', 'scripts/stress.js', 'scripts/scrub-fixtures.js'])
     for (const m of read(f).matchAll(/require\('([^']+)'\)/g)) assert.ok(m[1].startsWith('node:') || m[1].startsWith('.'), `${f}: ${m[1]}`);
   assert.doesNotMatch(read('src/hooks.js'), /require\('node:(fs|child_process)'\)/);
   const lines = (src) => src.split('\n').length - (src.endsWith('\n') ? 1 : 0);
   assert.ok(lines(CORE) <= 350, `decide.js ${lines(CORE)} lines`);
   assert.ok(lines(CLI) <= 400, `gate.js ${lines(CLI)} lines`);
+  assert.ok(lines(RULES) <= 250, `rules.js ${lines(RULES)} lines`);
   assert.ok(lines(README) < 200, `README ${lines(README)} lines`);
 });

@@ -67,6 +67,8 @@ Each is a real assertion kept as a `todo` test, so it shows up in every test run
 - `known bypass: PowerShell path built with Join-Path`
 - `known bypass: environment injected into the proof`
 - `known bypass: a fix in a gitignored file plus any tracked in-scope change`
+- `known bypass: deny rule, an option value between the command words`
+- `known bypass: deny rule, the command name held in a variable`
 
 ## 60-second quickstart
 
@@ -90,6 +92,7 @@ gate unlock                   # human only: archives the lock to .git/gate/archi
 | `gate prove` | agent | runs the proof, records `{ tree, exit }` |
 | `gate verify` | human | recomputes everything from a fresh index; writes no gate state |
 | `gate unlock` | human | refused inside a Claude Code session (`CLAUDECODE` is set) |
+| `gate rule` | human (an agent may add, never change) | `add`, `drop`, `list` standing rules; see below |
 
 Wired hooks: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `Stop`.
 
@@ -99,6 +102,34 @@ there interactively once). Until then the agent must be granted `gate prove` ano
 (`--allowedTools "Bash(node *gate.js* prove)"`). The rule matches only the bare command: in a live run
 the agent appended `2>&1 | Out-String`, which needs its own approval, so the block message tells it to
 run the command exactly as written.
+
+## Standing rules: say it once
+
+A lock lasts one task. A standing rule holds in every session until you change it, locked or not:
+
+```sh
+gate rule add seal test/ --why "the tests are the spec"   # key seal-test, rev 1
+gate rule add deny git push                               # key deny-git-push
+gate rule add say --key style "Use tabs"                  # told to the agent, not checked
+gate rule add say --key style "Use spaces"                # same key: replaces it, rev 2
+gate rule list                                            # sorted by kind, then key
+gate rule drop style                                      # human only
+```
+
+| kind | effect | checked at |
+|---|---|---|
+| `seal`, `forbid` | adds a path to the sealed or forbidden list | `PreToolUse`, and `Stop` while locked |
+| `deny` | blocks a command that starts with these words | `PreToolUse` only (a tripwire) |
+| `say` | one line in the `SessionStart` context | nowhere: told, not enforced |
+
+Nothing is inferred: a rule exists only because someone ran `gate rule add`. The ledger is
+`.git/gate/rules.jsonl`, append-only and local to the clone; the active rules are a fold of it (the last
+entry for a key wins, a restated rule adds nothing, a derived key never replaces a different rule).
+Rules only tighten: none can widen scope or change the proof or the caps, and a 2,000-case test checks
+that no rule set unblocks a tool call or turns a blocked stop into PROVEN. Inside a session an agent may
+record a new `seal`, `forbid` or `deny` (enforced, never quoted back into context); replacing, dropping
+and `say` are refused. With no lock, rules are a `PreToolUse` tripwire only: there is no base tree for
+`Stop` to check, files outside the repo are not checked, and an agent cannot set the first lock.
 
 ## Reason codes
 
@@ -116,7 +147,8 @@ run the command exactly as written.
 | `BLIND` | git cannot hash a path (an empty nested repo) | an empty nested repository is reported as BLIND, not a crash |
 | `ALIAS` | a Windows alias path (`GIT~1`, `a.js.`, `a.js::$DATA`) | PreToolUse: Windows aliases (8.3 names, trailing dots, data streams) are blocked |
 | `GATE_TAMPER` | a command touches `.git/gate` or runs `gate init` / `gate unlock` | shell tripwire: writes to sealed or forbidden paths and gate tampering are blocked |
-| `GATE_ERROR` | the lock is unreadable or the snapshot failed: block once, then UNPROVEN | GATE_ERROR: a truncated, empty-object or old lock blocks Stop once, then releases UNPROVEN |
+| `DENIED` | a command ruled out by a standing `deny` rule | deny rule: a denied command is blocked wherever it runs, and not when it is only text |
+| `GATE_ERROR` | the lock or the rule ledger is unreadable, or the snapshot failed: block once, then UNPROVEN | GATE_ERROR: a truncated, empty-object or old lock blocks Stop once, then releases UNPROVEN |
 
 Loop bounds: at most `--cap` (default 3) blocked stops per prompt, and at most `--same-cap` (default 2)
 blocks for the same reasons on the same tree, across prompts. A released failure is not re-blocked by
@@ -146,6 +178,8 @@ faster in brackets.
 - **Snapshots leave unreachable blobs** in `.git/objects` until `git gc` prunes them; a lock older than
   git's prune window can lose its base tree.
 - **One lock per worktree**, stored in that worktree's git dir under `gate/`.
+- **Standing rules are not shared**: the ledger is never committed. A `deny` rule has no `Stop` check
+  behind it, and the human/agent line is a single environment variable (`CLAUDECODE`).
 - Contents of nested repositories with commits are invisible; only their HEAD is hashed.
 - **Linux and macOS are unverified** until the CI workflow runs on a first push; everything above was
   measured on Windows.
@@ -153,7 +187,7 @@ faster in brackets.
 ## Development
 
 `node --test` runs everything; `npm run stress` and `npm run demo` are separate. `src/decide.js` is pure
-(no fs, clock, env or require) and replayed against recorded hook payloads in `fixtures/`, scrubbed by
+(no fs, clock, env or require), `src/rules.js` is pure on top of it, and both are replayed against recorded hook payloads in `fixtures/`, scrubbed by
 `scripts/scrub-fixtures.js`. `test/docs.test.js` fails if this README names a code, event, command or test
 the code does not have, or the reverse.
 
