@@ -181,8 +181,8 @@ faster in brackets.
 - **Standing rules are not shared**: the ledger is never committed. A `deny` rule has no `Stop` check
   behind it, and the human/agent line is a single environment variable (`CLAUDECODE`).
 - Contents of nested repositories with commits are invisible; only their HEAD is hashed.
-- **Linux and macOS are unverified** until the CI workflow runs on a first push; everything above was
-  measured on Windows.
+- **Linux and macOS are tested in CI only**: the tests and the demo pass on the `ubuntu`, `macos` and
+  `windows` runners with Node 20, 22 and 24. The costs and live runs above were measured on Windows.
 
 ## Development
 

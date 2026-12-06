@@ -72,6 +72,18 @@ test('no "firewall" claims, no real account names in published text', () => {
   }
 });
 
+test('README names exactly the OS and Node versions the CI workflow runs', () => {
+  const yml = read('.github/workflows/test.yml');
+  const list = (re) => re.exec(yml)[1].split(',').map((x) => x.trim());
+  const lines = README.split('\n');
+  const at = lines.findIndex((l) => l.includes('tested in CI only'));
+  assert.ok(at >= 0, 'README needs its "tested in CI only" limit');
+  const claim = lines.slice(at, at + 2).join(' ').split('. ')[0];
+  assert.deepEqual(sorted([...claim.matchAll(/`(\w+)`/g)].map((m) => m[1] + '-latest')), sorted(list(/^\s+os: \[([^\]]+)\]/m)));
+  assert.deepEqual(sorted(claim.match(/\b\d\d\b/g)), sorted(list(/^\s+node: \[([^\]]+)\]/m)));
+  assert.doesNotMatch(README + yml, /unverified/i);
+});
+
 test('zero dependencies and line budgets', () => {
   const pkg = JSON.parse(read('package.json'));
   assert.equal(pkg.dependencies, undefined);

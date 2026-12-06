@@ -1,4 +1,4 @@
-# Unverified until the first push: written on Windows, never run on GitHub Actions yet.
+# Runs the test suite and the zero-model demo on every OS and Node version the README names.
 name: test
 on: [push, pull_request]
 jobs:
