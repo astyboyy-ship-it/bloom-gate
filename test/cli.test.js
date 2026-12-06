@@ -477,6 +477,9 @@ const gateIndex = (d) => path.join(d, '.git', 'gate', 'index');
 
 test('the gate index keeps the timestamp git gave it when a snapshot changes nothing', () => {
   const d = repo();
+  // Files older than the index: git itself rewrites the index when a file shares its second.
+  const old = new Date(Date.now() - 10000);
+  for (const f of ['src/a.js', 'test/a.test.js']) fs.utimesSync(path.join(d, f), old, old);
   init(d);
   const stamp = () => Math.floor(fs.statSync(gateIndex(d)).mtimeMs / 1000); // the gate keeps whole seconds
   const before = stamp();
