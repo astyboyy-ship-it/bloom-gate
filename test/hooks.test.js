@@ -19,6 +19,14 @@ test('prove rule: exactly the command the lock tells the agent to run, with no w
   for (const rule of [...H.proveRules(GATE), ...H.proveRules('/opt/bloom-gate/bin/gate.js')]) assert.doesNotMatch(rule, /\*/, rule);
 });
 
+test('pathProblem: an install path the prove command cannot carry is named; ordinary paths pass', () => {
+  for (const [p, platform] of [[GATE, 'win32'], ['C:\\Program Files (x86)\\גייט\\bin\\gate.js', 'win32'], ["/home/o'neil/my gate/bin/gate.js", 'linux'], ['/opt/bloom-gate/bin/gate.js', 'darwin']])
+    assert.equal(H.pathProblem(p, platform), null, p);
+  const bad = [['/opt/a*b/gate.js', '*'], ['/opt/a"b/gate.js', '"'], ['/opt/a$b/gate.js', '$'], ['/opt/a`b/gate.js', '`'], ['/opt/a\\b/gate.js', '\\'], ['/opt/a\nb/gate.js', 'a line break']];
+  for (const [p, want] of bad) assert.equal(H.pathProblem(p, 'linux'), want, p);
+  assert.equal(H.pathProblem('C:\\a$b\\gate.js', 'win32'), '$');
+});
+
 test('merge: adds the block and keeps every other key, rule and hook', () => {
   const mine = { type: 'command', command: 'echo mine' };
   const cur = {

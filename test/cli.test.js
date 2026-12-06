@@ -151,13 +151,24 @@ test('GATE_ERROR: a truncated, empty-object or old lock blocks Stop once, then r
   }
 });
 
-test('an empty nested repository is reported as BLIND, not a crash', () => {
+test('an empty nested repository is reported as BLIND, not a crash, whatever language git speaks', () => {
   const d = repo();
   init(d);
   spawnSync('git', ['init', '-q', path.join(d, 'src', 'vendor')]);
-  const r = hook(d, 'stop');
-  assert.equal(r.status, 2);
-  assert.match(r.stderr, /BLIND src\/vendor\//);
+  for (const locale of [{}, { LANGUAGE: 'de', LC_ALL: 'de_DE.UTF-8', LANG: 'de_DE.UTF-8' }]) {
+    const r = hook(d, 'stop', {}, { env: locale });
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /BLIND src\/vendor\//);
+  }
+  const fresh = repo();
+  spawnSync('git', ['init', '-q', path.join(fresh, 'src', 'vendor')]);
+  const r = init(fresh);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /git cannot hash src\/vendor\//);
+  // the list comes from `git ls-files`, never from the text of git's error message
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'snapshot.js'), 'utf8');
+  assert.match(src, /'ls-files', '-z', '-o', '--exclude-standard'/);
+  assert.doesNotMatch(src, /LC_ALL|LANGUAGE|stderr\.(match|split|includes)/);
 });
 
 test('a fix made only in a gitignored file is UNEXPLAINED_PASS, not PROVEN', () => {
@@ -193,6 +204,49 @@ test('every hook exit is 0 or 2; the shell tripwire blocks gate init from inside
   const r = hook(d, 'pre-bash', { tool_input: { command: cmd } });
   assert.equal(r.status, 2);
   assert.match(r.stderr, /GATE_TAMPER/);
+});
+
+test('the hook reads a line as a shell runs it: a changed prove command and a cd into a sealed folder are blocked', () => {
+  const d = repo();
+  init(d);
+  const hint = JSON.parse(fs.readFileSync(lockOf(d), 'utf8')).prove_hint;
+  const bash = (command) => hook(d, 'pre-bash', { tool_input: { command } });
+  assert.deepEqual([bash(hint).status, bash('cd src && node --test').status], [0, 0]);
+  const t = bash(`NODE_OPTIONS=--require=./p.js ${hint}`);
+  assert.equal(t.status, 2);
+  assert.match(t.stderr, /GATE_TAMPER the prove command was changed/);
+  assert.ok(t.stderr.endsWith(hint));
+  for (const c of ['cd test && rm a.test.js', 'bash -c "rm -rf test"', '(cd test; echo x > a.test.js)']) {
+    const r = bash(c);
+    assert.equal(r.status, 2, c);
+    assert.match(r.stderr, /SEALED test/, c);
+  }
+  assert.match(run(d, ['verify']).stdout, /catches: {5}GATE_TAMPER x1, SEALED x3/);
+});
+
+test('a lock that cannot be saved blocks Stop once, then releases UNPROVEN instead of blocking forever', (t) => {
+  if (process.getuid && process.getuid() === 0) return t.skip('root ignores file modes');
+  const d = repo();
+  init(d);
+  const gateDir = path.dirname(lockOf(d));
+  fs.chmodSync(lockOf(d), 0o444); // Windows: a read-only file cannot be replaced
+  if (process.platform !== 'win32') fs.chmodSync(gateDir, 0o555); // POSIX: nothing can be created beside it
+  t.after(() => {
+    fs.chmodSync(gateDir, 0o755);
+    fs.chmodSync(lockOf(d), 0o644);
+  });
+  const bytes = fs.readFileSync(lockOf(d));
+  const first = hook(d, 'stop', { stop_hook_active: false });
+  assert.equal(first.status, 2);
+  for (let i = 0; i < 2; i++) {
+    const next = hook(d, 'stop', { stop_hook_active: true });
+    assert.equal(next.status, 0, next.stderr);
+    assert.match(JSON.parse(next.stdout).systemMessage, /^Bloom Gate: UNPROVEN \(gate error: /);
+    if (process.platform === 'win32') assert.match(next.stdout, /cannot save gate state \(EPERM\)/);
+  }
+  assert.deepEqual(fs.readFileSync(lockOf(d)), bytes);
+  assert.deepEqual(fs.readdirSync(gateDir).filter((n) => n.endsWith('.tmp')), []);
+  assert.equal(run(d, ['verify']).status, 1);
 });
 
 test('24 parallel PreToolUse hooks: every sealed edit exits 2 and lock.json is never written', async () => {
@@ -324,7 +378,61 @@ test('hook commands quote awkward paths for Git Bash and POSIX shells', () => {
   assert.equal(quote("/home/o'neil/gate.js", 'linux'), "'/home/o'\\''neil/gate.js'");
 });
 
-test('known bypass: environment injected into the proof', { todo: 'documented V1 limit' }, () => {
+test('an install path the prove command cannot carry is refused by init and hooks; its hook still enforces', () => {
+  const inst = path.join(fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'bloom-gate-inst-'))), 'a$b');
+  for (const dir of ['bin', 'src']) {
+    fs.mkdirSync(path.join(inst, dir), { recursive: true });
+    for (const f of fs.readdirSync(path.join(__dirname, '..', dir))) fs.copyFileSync(path.join(__dirname, '..', dir, f), path.join(inst, dir, f));
+  }
+  const at = (cwd, args, o = {}) => spawnSync(process.execPath, [path.join(inst, 'bin', 'gate.js'), ...args], { cwd, input: o.input, encoding: 'utf8', env: env(o.env) });
+  const d = repo();
+  for (const args of [['init', '--objective', 'x', '--scope', 'src/'], ['hooks'], ['hooks', '--write']]) {
+    const r = at(d, args);
+    assert.deepEqual([r.status, r.stdout], [1, ''], args.join(' '));
+    assert.match(r.stderr, /this install's path contains \$/);
+  }
+  assert.deepEqual([fs.existsSync(lockOf(d)), fs.existsSync(path.join(d, '.claude'))], [false, false]);
+  run(d, ['rule', 'add', 'seal', 'test/']);
+  assert.equal(at(d, ['hook'], { input: event(d, 'pre-edit', { file: 'test/a.test.js' }), env: { CLAUDE_PROJECT_DIR: d } }).status, 2);
+});
+
+test('an edit through a link, or through another name for the repo, is checked against the real file', (t) => {
+  const d = repo();
+  const alias = path.join(path.dirname(d), `bloom-gate-alias-${process.pid}`);
+  try {
+    fs.symlinkSync(path.join(d, 'test'), path.join(d, 'src', 'spec'), 'junction');
+    fs.symlinkSync(d, alias, 'junction');
+  } catch {
+    return t.skip('cannot create links here');
+  }
+  t.after(() => fs.rmSync(alias, { force: true }));
+  const edit = (p) => hook(d, 'pre-edit', { tool_input: { file_path: p } });
+  // no lock: a seal rule is all there is, and a path outside the repo is nobody's business
+  run(d, ['rule', 'add', 'seal', 'test/']);
+  for (const p of [path.join(d, 'src', 'spec', 'a.test.js'), path.join(d, 'src', 'spec', 'new', 'b.test.js'), path.join(alias, 'test', 'a.test.js')]) {
+    const r = edit(p);
+    assert.equal(r.status, 2, p);
+    assert.match(r.stderr, /SEALED test\//, p);
+  }
+  assert.equal(edit(path.join(alias, 'src', 'a.js')).status, 0);
+  // locked: the other name for the repo is the repo, not OUTSIDE_ROOT
+  fs.rmSync(path.join(d, 'src', 'spec'), { recursive: false, force: true });
+  assert.equal(init(d).status, 0);
+  assert.equal(edit(path.join(alias, 'src', 'a.js')).status, 0);
+  assert.match(edit(path.join(alias, 'test', 'a.test.js')).stderr, /SEALED test\/a\.test\.js/);
+  assert.match(edit(path.join(path.dirname(d), 'elsewhere.txt')).stderr, /OUTSIDE_ROOT/);
+});
+
+test('no lock and a ledger that cannot be read: SessionStart says the rules are not enforced', () => {
+  const d = repo();
+  fs.mkdirSync(path.join(d, '.git', 'gate', 'rules.jsonl'), { recursive: true }); // a folder where the ledger should be
+  const s = hook(d, 'session-start');
+  assert.equal(s.status, 0);
+  assert.match(JSON.parse(s.stdout).systemMessage, /^Bloom Gate: cannot read rules\.jsonl \(E\w+\); standing rules are NOT enforced in this session\.$/);
+  for (const r of [hook(d, 'pre-edit', { file: 'test/a.test.js' }), hook(d, 'stop'), hook(d, 'user-prompt')]) assert.deepEqual([r.status, r.stdout, r.stderr], [0, '', '']);
+});
+
+test('known bypass: an environment variable the proof inherits', { todo: 'documented V1 limit' }, () => {
   const d = repo();
   init(d);
   const pre = path.join(os.tmpdir(), `bloom-gate-preload-${process.pid}.js`);

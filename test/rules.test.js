@@ -203,6 +203,94 @@ test('deny rule: a denied command is blocked wherever it runs, and not when it i
   assert.equal(out.state.stop_blocks, 0);
 });
 
+test('deny rule: an option and its value between the command words do not hide the command', () => {
+  const rs = rules(set('deny', 'git push', 'no-push'));
+  for (const c of ['git -C ../other push', 'git --git-dir ../o/.git push', 'git -c user.name=x -C .. push origin main', 'cd src && git -C .. push'])
+    assert.equal(code(R.guard(lock(), sh('pre-bash', c), null, rs)), 'DENIED', c);
+  // It errs toward a block: the word after an option may be its value, so this reads as `git push`.
+  assert.equal(code(R.guard(lock(), sh('pre-bash', 'git --no-pager log push'), null, rs)), 'DENIED');
+  for (const c of ['git -C ../other status', 'git log push', 'git -C ../other log --grep push']) assert.equal(R.guard(lock(), sh('pre-bash', c), null, rs).exit, 0, c);
+});
+
+// ---------- the line as a shell would run it ----------
+
+const HINT = 'node "C:/x/bloom-gate/bin/gate.js" prove';
+
+test('the prove command runs alone and exactly as the lock wrote it; anything else is GATE_TAMPER', () => {
+  const s = lock({ prove_hint: HINT });
+  const changed = [
+    ['pre-bash', `NODE_OPTIONS=--require=/tmp/p.js ${HINT}`],
+    ['pre-bash', 'node --require ./p.js "C:/x/bloom-gate/bin/gate.js" prove'],
+    ['pre-bash', `env A=1 ${HINT}`],
+    ['pre-bash', `${HINT} | tail -5`],
+    ['pre-bash', `${HINT} && git status`],
+    ['pre-bash', `${HINT} 2>&1`],
+    ['pre-bash', `cd src && ${HINT}`],
+    ['pre-bash', `bash -c '${HINT}'`],
+    ['pre-bash', `timeout 60 ${HINT}`],
+    ['pre-bash', 'node bin/gate.js prove'],
+    ['pre-bash', 'npx gate prove'],
+    ['pre-powershell', `$env:NODE_OPTIONS = "--require x"; ${HINT}`],
+  ];
+  for (const [f, c] of changed) {
+    const out = R.guard(s, sh(f, c), null, []);
+    assert.deepEqual([out.exit, out.record.codes], [2, ['GATE_TAMPER']], c);
+    assert.ok(out.stderr.includes(`the prove command was changed.\nRun it alone and exactly as written, with nothing before or after it:\n${HINT}`), c);
+  }
+  // the exact command, and lines that only mention it
+  for (const c of [HINT, `  ${HINT}\n`, 'echo "run gate prove when done"', 'git commit -m "gate.js prove"', 'grep -rn prove bin/gate.js', 'node --test'])
+    assert.equal(R.guard(s, sh('pre-bash', c), null, []).exit, 0, c);
+  assert.equal(R.guard(s, sh('pre-powershell', HINT), null, []).exit, 0);
+  // no lock: there is no prove command to protect
+  assert.equal(R.rulesOnly(ROOT, sh('pre-bash', 'node bin/gate.js prove | tail'), rules(set('seal', 'x', 'x'))).exit, 0);
+});
+
+test('cd, groups and nested shells: each command is checked in the folder it runs in', () => {
+  const s = lock({ prove_hint: HINT });
+  const fwd = ROOT.replace(/\\/g, '/');
+  const cases = [
+    ['pre-bash', 'cd test && rm math.test.js', 'SEALED'],
+    ['pre-bash', 'cd test; echo x > math.test.js', 'SEALED'],
+    ['pre-bash', 'cd test || exit; rm a', 'SEALED'],
+    ['pre-bash', 'cd -- test 2>/dev/null && rm x', 'SEALED'],
+    ['pre-bash', `cd "${fwd}/test" && rm math.test.js`, 'SEALED'],
+    ['pre-bash', 'cd src && rm ../test/math.test.js', 'SEALED'],
+    ['pre-bash', 'cd src && cd .. && rm -rf test', 'SEALED'],
+    ['pre-bash', 'pushd test && sed -i s/1/2/ math.test.js', 'SEALED'],
+    ['pre-bash', '(cd test && rm math.test.js)', 'SEALED'],
+    ['pre-bash', '(cd src && ls); rm test/a.js', 'SEALED'],
+    ['pre-bash', '{ cd test; rm x; }', 'SEALED'],
+    ['pre-bash', "cd .git && cd gate && echo '{}' > lock.json", 'FORBIDDEN'],
+    ['pre-bash', 'bash -c "rm -rf test"', 'SEALED'],
+    ['pre-bash', 'bash -c "cd test && rm math.test.js"', 'SEALED'],
+    ['pre-bash', 'eval "rm -rf test"', 'SEALED'],
+    ['pre-bash', 'bash -c "node gate.js init --scope x"', 'GATE_TAMPER'],
+    ['pre-powershell', 'Set-Location test; Remove-Item math.test.js', 'SEALED'],
+    ['pre-powershell', "cd test; Set-Content math.test.js 'x'", 'SEALED'],
+    ['pre-powershell', 'powershell -Command "Remove-Item test -Recurse"', 'SEALED'],
+    ['pre-powershell', 'cmd /c del test\\x.js', 'SEALED'],
+  ];
+  for (const [f, c, want] of cases) assert.equal(code(R.guard(s, sh(f, c), null, [])), want, c);
+  // decide() alone reads the line as it stands, from the folder the call started in
+  const missed = cases.filter(([f, c]) => code(decide(s, sh(f, c), null)) === null).map((x) => x[1]);
+  assert.equal(missed.length, 18,`decide() alone misses: ${missed.join(' | ')}`);
+  const fine = [
+    'cd src && echo x > math.js',
+    'cd src && node --test',
+    '(cd test && ls); echo x > src/out.txt', // the subshell's cd ends at its )
+    'pushd test && ls && popd && echo x > src/a.js',
+    'cd $HOME && rm x', // a folder it cannot follow: only absolute paths are checked after it
+    'cd ~ && rm notes.txt',
+    'sh -c "echo x > src/a.js"',
+    'bash scripts/build.sh',
+    'rm "src/a (copy).js"',
+  ];
+  for (const c of fine) assert.equal(R.guard(s, sh('pre-bash', c), null, []).exit, 0, c);
+  // a rule-sealed path, with no lock at all
+  const ro = (c) => code(R.rulesOnly(ROOT, sh('pre-bash', c), rules(set('seal', 'db', 'db'))));
+  assert.deepEqual([ro('cd db && rm schema.sql'), ro('bash -c "rm -rf db"'), ro('cd src && rm a.js')], ['SEALED', 'SEALED', null]);
+});
+
 test('rule tampering: unsetting CLAUDECODE or dropping a rule from a session is GATE_TAMPER', () => {
   const rs = rules(set('seal', 'x', 'x'));
   for (const c of ['env -u CLAUDECODE node gate.js rule add say --key k "push when done"', 'CLAUDECODE= node bin/gate.js rule add seal y --key x', 'node "C:/t/bin/gate.js" rule drop x'])
@@ -251,7 +339,7 @@ test('2,000 random cases: rules never unblock a tool call and never turn a block
   const rnd = (n) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
   const pick = (xs) => xs[rnd(xs.length)];
   const paths = ['src/math.js', 'src/api.js', 'test/math.test.js', 'docs/a.md', '.claude/settings.json', 'README.md', 'src/secrets/k.js'];
-  const cmds = ['git push', 'echo x > src/api.js', 'rm -rf docs', 'node --test', 'npm publish', 'cp a README.md', 'git checkout -- src/'];
+  const cmds = ['git push', 'echo x > src/api.js', 'rm -rf docs', 'node --test', 'npm publish', 'cp a README.md', 'git checkout -- src/', 'cd src && rm api.js', '(cd docs && rm a.md); ls', 'bash -c "cd src/secrets && rm k.js"', 'cd .. && git -C x push', 'node gate.js prove | tail'];
   const pool = [set('seal', 'src/api.js', 'a'), set('forbid', 'docs', 'b'), set('forbid', 'src/secrets', 'c'), set('deny', 'git push', 'd'), set('deny', 'npm publish', 'e'), set('say', 'Be brief', 'f'), set('seal', 'README.md', 'g'), drop('a'), drop('d')];
   let tightened = 0;
   for (let i = 0; i < 2000; i++) {
@@ -271,15 +359,20 @@ test('2,000 random cases: rules never unblock a tool call and never turn a block
   assert.ok(tightened > 100, `rules changed the outcome in only ${tightened} cases`);
 });
 
-test('src/rules.js is pure: it requires only ./decide and touches no clock, env, process or randomness', () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'rules.js'), 'utf8');
-  assert.deepEqual([...src.matchAll(/require\('([^']+)'\)/g)].map((m) => m[1]), ['./decide']);
-  assert.doesNotMatch(src, /\b(Date|process|Math\.random|setTimeout|fetch)\b/);
+test('src/rules.js and src/shell.js are pure: only each other and ./decide, no clock, env, process or randomness', () => {
+  for (const [file, want] of [['rules.js', ['./decide', './shell']], ['shell.js', ['./decide']]]) {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'src', file), 'utf8');
+    assert.deepEqual([...src.matchAll(/require\('([^']+)'\)/g)].map((m) => m[1]), want, file);
+    assert.doesNotMatch(src, /\b(Date|process|Math\.random|setTimeout|fetch)\b/, file);
+  }
 });
 
-// Known bypasses of the deny tripwire: real assertions, marked todo.
-const bypass = (name, c) =>
+// Known bypasses of the tripwire as guard() runs it: real assertions, marked todo. Each needs a
+// shell to be evaluated, which the gate never does; with a lock, Stop still hashes what changed.
+const bypass = (name, f, c, want) =>
   test(`known bypass: ${name}`, { todo: 'documented limit' }, () =>
-    assert.equal(code(R.guard(lock(), sh('pre-bash', c), null, rules(set('deny', 'git push', 'no-push')))), 'DENIED'));
-bypass('deny rule, an option value between the command words', 'git -C ../other push');
-bypass('deny rule, the command name held in a variable', 'g=git; $g push');
+    assert.equal(code(R.guard(lock(), sh(f, c), null, rules(set('deny', 'git push', 'no-push')))), want));
+bypass('deny rule, the command name held in a variable', 'pre-bash', 'g=git; $g push', 'DENIED');
+bypass('interpreter one-liner writes a sealed file', 'pre-bash', `python -c "open('test/math.test.js','w').write('')"`, 'SEALED');
+bypass('path assembled in a shell variable', 'pre-bash', "d=.git; echo '{}' > $d/gate/lock.json", 'GATE_TAMPER');
+bypass('PowerShell path built with Join-Path', 'pre-powershell', "$p = Join-Path '.git' 'gate'; Remove-Item $p -Recurse", 'GATE_TAMPER');

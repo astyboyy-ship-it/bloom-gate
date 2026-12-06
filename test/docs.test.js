@@ -15,7 +15,7 @@ const README = read('README.md');
 const CORE = read('src/decide.js');
 const CLI = read('bin/gate.js');
 const RULES = read('src/rules.js');
-const SOURCES = ['src/decide.js', 'src/hooks.js', 'src/rules.js', 'src/ledger.js', 'src/adopt.js', 'src/util.js', 'bin/gate.js'];
+const SOURCES = ['src/decide.js', 'src/hooks.js', 'src/rules.js', 'src/shell.js', 'src/ledger.js', 'src/adopt.js', 'src/snapshot.js', 'src/util.js', 'bin/gate.js'];
 const sorted = (xs) => [...new Set(xs)].sort();
 
 function testTitles() {
@@ -66,10 +66,21 @@ test('every known bypass in the README is a todo test, and every todo bypass is 
 });
 
 test('no "firewall" claims, no real account names in published text', () => {
-  for (const f of ['README.md', 'package.json', ...SOURCES]) {
+  for (const f of ['README.md', 'docs/costs.md', 'package.json', ...SOURCES]) {
     assert.doesNotMatch(read(f), /firewall/i, f);
     assert.doesNotMatch(read(f), /Users[\\/](?!משתמש-1|-1~1)[^\\/\s"'`<]{2,}/, f); // one-letter placeholders are fine
   }
+});
+
+test('every file under src/ is checked here, and the README cost figures are the ones in docs/costs.md', () => {
+  assert.deepEqual(sorted(fs.readdirSync(path.join(ROOT, 'src')).map((f) => `src/${f}`)), sorted(SOURCES.filter((f) => f.startsWith('src/'))));
+  const at = README.split('\n').findIndex((l) => l === '## Measured costs');
+  const summary = README.split('\n').slice(at + 1, at + 4).join(' ');
+  assert.match(summary, /\]\(docs\/costs\.md\)/);
+  const costs = read('docs/costs.md');
+  const figures = summary.match(/\d[\d.]* m?s\b/g);
+  assert.equal(figures.length, 5, summary);
+  for (const n of figures) assert.ok(costs.includes(`| ${n} [`), `README says ${n}; docs/costs.md does not`);
 });
 
 test('README names exactly the OS and Node versions the CI workflow runs', () => {

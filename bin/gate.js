@@ -12,134 +12,22 @@
 //   gate rule add|drop|list   standing rules that hold in every session (src/ledger.js)
 // Runtime state: <git dir>/gate/ (lock.json, rules.jsonl, log.jsonl, index, archive/).
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const { decide, initState, validateState, evaluate } = require('../src/decide');
-const { settings, proveCommand } = require('../src/hooks');
+const { findRepo, git, snapshot, diff, treeOf, runProof } = require('../src/snapshot');
+const { settings, proveCommand, pathProblem } = require('../src/hooks');
 const adopt = require('../src/adopt');
 const { guard, rulesOnly, effective, summary } = require('../src/rules');
 const ledger = require('../src/ledger');
-const { retry, GateError, flags, last, count } = require('../src/util');
+const { retry, GateError, flags, last, count, realTarget } = require('../src/util');
 
 const fail = (msg) => {
   process.stderr.write(`bloom-gate: ${msg}\n`);
   return 1;
 };
-const lastLine = (t) => String(t || '').trim().split('\n').pop().slice(0, 300);
-
-// Repo root and git dir found in JS, so PreToolUse spawns no git. Follows a `gitdir:` file.
-function findRepo(start) {
-  let dir = fs.realpathSync.native(path.resolve(start));
-  for (;;) {
-    const dotgit = path.join(dir, '.git');
-    let st = null;
-    try {
-      st = fs.statSync(dotgit);
-    } catch {}
-    if (st) {
-      let gitDir = dotgit;
-      if (st.isFile()) {
-        const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dotgit, 'utf8'));
-        if (!m) return null;
-        gitDir = path.resolve(dir, m[1].trim());
-      }
-      return { root: dir, gitDir, gateDir: path.join(gitDir, 'gate') };
-    }
-    const up = path.dirname(dir);
-    if (up === dir) return null;
-    dir = up;
-  }
-}
 
 function mustRepo() {
   return findRepo(process.cwd()) || (() => { throw new GateError('not inside a git repository'); })();
-}
-
-function git(r, args, env, input) {
-  const e = { ...process.env, ...env, LC_ALL: 'C' }; // snapshot() reads git's English messages
-  for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_OBJECT_DIRECTORY']) delete e[k];
-  if (!env || !env.GIT_INDEX_FILE) delete e.GIT_INDEX_FILE;
-  const res = spawnSync('git', ['-c', 'core.quotePath=false', '-c', 'core.safecrlf=false', ...args], {
-    cwd: r.root,
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-    env: e,
-    input,
-  });
-  if (res.error) throw res.error;
-  return res;
-}
-
-function must(res, what) {
-  if (res.status !== 0) throw new GateError(`git ${what} failed: ${lastLine(res.stderr)}`);
-  return res.stdout;
-}
-
-// Removes index copies and git index locks left by crashed runs (older than 10 minutes).
-function cleanStale(gateDir) {
-  const old = Date.now() - 10 * 60 * 1000;
-  for (const n of fs.existsSync(gateDir) ? fs.readdirSync(gateDir) : []) {
-    const p = path.join(gateDir, n);
-    try {
-      if (/^index(-\d+)?(\.lock)?$/.test(n) && n !== 'index' && fs.statSync(p).mtimeMs < old) fs.rmSync(p, { force: true });
-    } catch {}
-  }
-}
-
-// Hash of the working tree: every file that is not gitignored, tracked or not.
-// mode 'shared': reuse the gate-owned index (fast); 'rebuild': build it from scratch and keep it;
-// 'fresh': build from scratch in a temp file and discard it (verify).
-function snapshot(r, mode) {
-  fs.mkdirSync(r.gateDir, { recursive: true });
-  cleanStale(r.gateDir);
-  const shared = path.join(r.gateDir, 'index');
-  const idx =
-    mode === 'fresh'
-      ? path.join(os.tmpdir(), `bloom-gate-${process.pid}-${Date.now()}.index`)
-      : path.join(r.gateDir, `index-${process.pid}`);
-  try {
-    if (mode === 'shared') {
-      const seed = fs.existsSync(shared) ? shared : path.join(r.gitDir, 'index');
-      if (fs.existsSync(seed)) {
-        // git re-reads a file whose mtime is not older than the index. A copy stamped "now" (macOS,
-        // Linux) would make it trust old stats and miss a same-size edit made in the same second.
-        const sec = Math.floor(fs.statSync(seed).mtimeMs / 1000); // whole seconds: never rounds later
-        fs.copyFileSync(seed, idx);
-        fs.utimesSync(idx, sec, sec);
-      }
-    }
-    const env = { GIT_INDEX_FILE: idx };
-    const add = git(r, ['add', '-A', '--ignore-errors', '--', '.'], env);
-    const blind = [...add.stderr.matchAll(/unable to index file '(.+?)'/g)].map((m) => m[1]);
-    if (add.status !== 0 && !blind.length) throw new GateError(`git add failed: ${lastLine(add.stderr)}`);
-    // A reused index keeps files that became ignored; drop them so every mode hashes the same set.
-    const ignored = must(git(r, ['ls-files', '-z', '-c', '-i', '--exclude-standard'], env), 'ls-files');
-    if (ignored) {
-      const lit = { ...env, GIT_LITERAL_PATHSPECS: '1' };
-      must(git(r, ['rm', '--cached', '-q', '--ignore-unmatch', '--pathspec-from-file=-', '--pathspec-file-nul'], lit, ignored), 'rm');
-    }
-    const id = must(git(r, ['write-tree'], env), 'write-tree').trim();
-    if (mode !== 'fresh') retry(() => fs.renameSync(idx, shared));
-    return { id, blind };
-  } finally {
-    fs.rmSync(idx, { force: true });
-  }
-}
-
-function diff(r, a, b) {
-  if (a === b) return [];
-  return must(git(r, ['diff-tree', '-r', '--name-only', '-z', a, b]), 'diff-tree').split('\0').filter(Boolean);
-}
-
-function treeOf(r, s, mode) {
-  const snap = snapshot(r, mode);
-  return { id: snap.id, blind: snap.blind, changed: diff(r, s.base_tree, snap.id) };
-}
-
-function runProof(r, cmd) {
-  const res = spawnSync(cmd, { cwd: r.root, shell: true, stdio: ['ignore', 2, 2] });
-  return Number.isInteger(res.status) ? res.status : 1;
 }
 
 // ---------- gate state ----------
@@ -163,8 +51,12 @@ function readLock(r) {
 function writeLock(r, s) {
   fs.mkdirSync(r.gateDir, { recursive: true });
   const tmp = `${lockFile(r)}.${process.pid}.tmp`;
-  retry(() => fs.writeFileSync(tmp, `${JSON.stringify(s, null, 2)}\n`));
-  retry(() => fs.renameSync(tmp, lockFile(r)));
+  try {
+    retry(() => fs.writeFileSync(tmp, `${JSON.stringify(s, null, 2)}\n`));
+    retry(() => fs.renameSync(tmp, lockFile(r)));
+  } finally {
+    fs.rmSync(tmp, { force: true }); // gone already unless the write or the rename failed
+  }
 }
 
 function log(r, record) {
@@ -188,7 +80,13 @@ function readLog(r) {
 const readMarker = (r) => (fs.existsSync(markerFile(r)) ? Number(fs.readFileSync(markerFile(r), 'utf8')) || 0 : 0);
 
 const isAgent = () => !!process.env.CLAUDECODE;
-const block = () => settings(process.execPath, path.resolve(__filename), process.platform);
+const SELF = path.resolve(__filename);
+// The settings block for this install. Refused when the path cannot be quoted into the prove command.
+const block = () => {
+  const bad = pathProblem(SELF, process.platform);
+  if (bad) throw new GateError(`this install's path contains ${bad}; the prove command and its permission rule cannot carry it. Move the clone to a path without * " $ \` or a backslash.`);
+  return settings(process.execPath, SELF, process.platform);
+};
 
 // ---------- commands ----------
 
@@ -196,6 +94,7 @@ function cmdInit(argv) {
   const f = flags(argv);
   const r = mustRepo();
   const by = isAgent() ? 'agent' : 'human';
+  const wiring = block();
   if (fs.existsSync(lockFile(r))) return fail('already locked. Only a human can replace a lock: `gate unlock`, then `gate init`.');
   if (by === 'agent' && f['allow-green']) return fail('--allow-green is for humans only; refused inside a Claude Code session.');
   const prove = String(last(f, 'prove', 'node --test'));
@@ -217,7 +116,7 @@ function cmdInit(argv) {
     sealed: (f.seal || []).map(String),
     forbidden: (f.forbid || []).map(String),
     prove,
-    prove_hint: proveCommand(path.resolve(__filename)),
+    prove_hint: proveCommand(SELF),
     base_tree: before.id,
     base_proof: { exit },
     ...opts,
@@ -227,21 +126,25 @@ function cmdInit(argv) {
   process.stdout.write(
     `locked ${r.root} by ${by}: base=${before.id.slice(0, 10)} proof exit=${exit} scope=${state.scope} sealed=${state.sealed}\n`,
   );
-  const note = adopt.check(r, block());
+  const note = adopt.check(r, wiring);
   if (note) process.stderr.write(`bloom-gate: note: ${note}\n`);
   return 0;
 }
 
+// Saves what the next hook needs to count: the lock, then the error marker. Throws if it cannot.
+// The log line comes last and is best effort.
 function persist(r, ev, out) {
-  const extra = out.record.event === 'Stop' ? { stop_hook_active: ev.stop_hook_active } : {};
-  if (!out.quiet) log(r, { session: ev.session_id, ...out.record, ...extra });
   const name = out.record.event;
+  if (out.state && (name === 'Stop' || name === 'UserPromptSubmit')) writeLock(r, out.state);
   if (name === 'Stop') {
     const errBlock = out.exit === 2 && out.record.codes.includes('GATE_ERROR');
     if (errBlock) retry(() => fs.writeFileSync(markerFile(r), String(readMarker(r) + 1)));
     else fs.rmSync(markerFile(r), { force: true });
   }
-  if (out.state && (name === 'Stop' || name === 'UserPromptSubmit')) writeLock(r, out.state);
+  const extra = name === 'Stop' ? { stop_hook_active: ev.stop_hook_active } : {};
+  try {
+    if (!out.quiet) log(r, { session: ev.session_id, ...out.record, ...extra });
+  } catch {}
 }
 
 function cmdHook() {
@@ -261,8 +164,17 @@ function cmdHook() {
   if (!r) return 0;
   const lk = readLock(r);
   const led = ledger.read(r);
-  if (lk.missing && !led.rules.length) return 0;
+  if (lk.missing && !led.rules.length) {
+    // Rules that cannot be read cannot be enforced; say so once to the user, not silently.
+    if (led.error && ev.hook_event_name === 'SessionStart')
+      process.stdout.write(JSON.stringify({ systemMessage: `Bloom Gate: ${led.error}; standing rules are NOT enforced in this session.` }));
+    return 0;
+  }
   const stop = ev.hook_event_name === 'Stop';
+  // Check the file the OS would write: a link or a Windows short name is resolved first.
+  for (const k of ['file_path', 'notebook_path'])
+    if (ev.hook_event_name === 'PreToolUse' && ev.tool_input && typeof ev.tool_input[k] === 'string')
+      ev = { ...ev, tool_input: { ...ev.tool_input, [k]: realTarget(ev.tool_input[k]) } };
   // Without a usable lock the standing rules still hold as a tripwire; Stop needs the lock.
   const bare = lk.missing || (!!lk.error && !stop && led.rules.length > 0);
   let out;
@@ -281,12 +193,16 @@ function cmdHook() {
     if (!stop || bare) return 0;
     out = decide(null, ev, { error: `gate crashed: ${e.message}`, error_blocks: readMarker(r) });
   }
-  // The exit code is decided; nothing below may change it.
-  if (out.stdout) process.stdout.write(out.stdout);
-  if (out.stderr) process.stderr.write(out.stderr);
   try {
     persist(r, ev, out);
-  } catch {}
+  } catch (e) {
+    // A block that cannot be counted would repeat without end. Claude Code marks a repeated stop,
+    // so the first one still blocks and the next is released as UNPROVEN. Never PROVEN from here.
+    if (stop && out.exit === 2 && ev.stop_hook_active === true)
+      out = decide(lk.state || null, ev, { error: `cannot save gate state (${e.code || e.message})`, error_blocks: 1 });
+  }
+  if (out.stdout) process.stdout.write(out.stdout);
+  if (out.stderr) process.stderr.write(out.stderr);
   return out.exit === 2 ? 2 : 0;
 }
 

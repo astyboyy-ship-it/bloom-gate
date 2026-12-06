@@ -1,5 +1,8 @@
 'use strict';
 // I/O helpers shared by bin/gate.js and src/ledger.js.
+const fs = require('node:fs');
+const path = require('node:path');
+
 const RETRY_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
@@ -35,4 +38,22 @@ const count = (f, k, v = last(f, k)) => {
   return v === undefined ? undefined : Number(v);
 };
 
-module.exports = { retry, GateError, flags, last, count };
+// The file an edit tool would really write: symlinks, junctions and Windows short names are resolved
+// through the nearest folder that exists, and the rest of the path is kept as given. A path this
+// cannot read as absolute (relative, or /c/... on Windows) is returned unchanged.
+function realTarget(p, platform = process.platform) {
+  if (!(platform === 'win32' ? /^[a-zA-Z]:[\\/]/ : /^\//).test(p)) return p;
+  let dir = path.resolve(p);
+  const tail = [];
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync.native(dir), ...tail);
+    } catch {}
+    const up = path.dirname(dir);
+    if (up === dir) return p;
+    tail.unshift(path.basename(dir));
+    dir = up;
+  }
+}
+
+module.exports = { retry, GateError, flags, last, count, realTarget };

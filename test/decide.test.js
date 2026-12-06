@@ -324,14 +324,8 @@ test('PreToolUse: reading a sealed file is allowed', () => {
   assert.equal(r.exit, 0);
 });
 
-// Known bypasses: real assertions, marked todo. They document what the tripwire does not catch.
-const bypass = (name, f, c) =>
-  test(`known bypass: ${name}`, { todo: 'documented V1 limit' }, () => assert.notEqual(code(lock(), sh(f, c)), null));
-bypass('interpreter one-liner writes a sealed file', 'pre-bash', `python -c "open('test/math.test.js','w').write('')"`);
-bypass('path assembled in a shell variable', 'pre-bash', "d=.git; echo '{}' > $d/gate/lock.json");
-bypass('cd into the gate folder, then a relative write', 'pre-bash', "cd .git && cd gate && echo '{}' > lock.json");
-bypass('PowerShell path built with Join-Path', 'pre-powershell', "$p = Join-Path '.git' 'gate'; Remove-Item $p -Recurse");
-bypass('environment injected into the proof', 'pre-bash', 'NODE_OPTIONS=--require=/tmp/p.js node "C:/x/bloom-gate/bin/gate.js" prove');
+// Known bypasses of the shell tripwire are asserted, marked todo, in test/rules.test.js: they run
+// through guard(), which reads a line a second time (cd, groups, nested shells, the prove command).
 
 // ---------- replay, purity, properties ----------
 

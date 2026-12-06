@@ -13,6 +13,14 @@ const OUR_RULE = /^(Bash|PowerShell)\(node .*gate\.js.* prove\)$/; // a prove ru
 const proveCommand = (gatePath) => `node "${String(gatePath).replace(/\\/g, '/')}" prove`;
 const proveRules = (gatePath) => ['Bash', 'PowerShell'].map((tool) => `${tool}(${proveCommand(gatePath)})`);
 
+// The first character in an install path that the prove command cannot carry, or null. `*` is a
+// wildcard in a permission rule; the others end or expand the double-quoted path in a shell. A
+// backslash is a separator on Windows and is written as `/`; elsewhere it is part of a name.
+function pathProblem(gatePath, platform) {
+  const m = (platform === 'win32' ? /[*"$`\r\n]/ : /[*"$`\r\n\\]/).exec(String(gatePath));
+  return m ? (/\s/.test(m[0]) ? 'a line break' : m[0]) : null;
+}
+
 // Hook commands run in a POSIX shell (Git Bash on Windows).
 function quote(p, platform) {
   if (platform === 'win32') return `"${String(p).replace(/\\/g, '/').replace(/([$`"])/g, '\\$1')}"`;
@@ -70,4 +78,4 @@ function merge(cur, block) {
   return { ...cur, permissions: { ...cur.permissions, allow: [...allow, ...block.permissions.allow] }, hooks };
 }
 
-module.exports = { settings, quote, proveCommand, proveRules, unmergeable, wired, has, merge, EVENTS, MATCHER };
+module.exports = { settings, quote, proveCommand, proveRules, pathProblem, unmergeable, wired, has, merge, EVENTS, MATCHER };

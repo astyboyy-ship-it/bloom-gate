@@ -1,10 +1,12 @@
 'use strict';
-// Standing rules: say it once, it holds in every session. Pure: no fs, clock or env; requires ./decide only.
+// Standing rules: say it once, it holds in every session. Pure: no fs, clock or env; requires only
+// ./decide and ./shell (also pure).
 // The ledger is a list of entries in file order: { op: 'set' | 'drop', key, kind, value, why, by, ts }.
 // A rule can only tighten a session: it adds a sealed path, a forbidden path, a denied command, or
 // one line of told-not-enforced text. Nothing here can widen scope, change the proof or the caps,
 // or turn a stop that decide() would block into PROVEN.
-const { decide, initState, validateState, tokenize } = require('./decide');
+const { decide, initState, validateState } = require('./decide');
+const { base, denied, tamper, steps } = require('./shell');
 
 const KINDS = ['seal', 'forbid', 'deny', 'say'];
 const RULE_CODES = ['DENIED'];
@@ -18,10 +20,7 @@ const LABEL = {
   say: 'told by the user (not checked by the gate)',
 };
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
-const WRAPPERS = new Set('sudo env command exec nohup time xargs'.split(' '));
-const SHELLS = new Set('bash sh zsh dash cmd powershell pwsh eval iex invoke-expression wsl'.split(' '));
 
-const base = (w) => w.replace(/^.*[\\/]/, '').replace(/\.exe$/i, '').toLowerCase();
 const text = (v) => String(v ?? '').normalize('NFC').trim();
 const plain = (v) => !/[\u0000-\u001f\u007f]/.test(v);
 const refuse = (message) => ({ action: 'refuse', message });
@@ -141,38 +140,6 @@ function context(rules) {
 
 const summary = (rules) => `${rules.length} standing (${KINDS.map((k) => `${k} ${rules.filter((r) => r.kind === k).length}`).join(', ')})`;
 
-// The first deny rule a command runs, or null. A rule matches a simple command that starts with its
-// words (options skipped), also after sudo/env/xargs and inside the argument of a shell (bash -c "...").
-function denied(cmd, rules, depth = 0) {
-  const deny = rules.filter((r) => r.kind === 'deny');
-  if (!deny.length) return null;
-  for (const seg of tokenize(cmd)) {
-    const words = seg.filter((w) => !/^(\d|\*)?>/.test(w));
-    while (words.length && (/^\w+=/.test(words[0]) || words[0].startsWith('-') || WRAPPERS.has(base(words[0])))) words.shift();
-    if (!words.length) continue;
-    const name = base(words[0]);
-    const rest = words.slice(1).filter((w) => !/^(-|\/\w$)/.test(w));
-    const low = rest.map((w) => w.toLowerCase());
-    for (const r of deny) {
-      const t = r.value.split(' ');
-      if (t[0] === name && t.slice(1).every((x, i) => low[i] === x)) return r;
-    }
-    const inner = SHELLS.has(name) && depth < 3 ? denied(rest.join(' '), rules, depth + 1) : null;
-    if (inner) return inner;
-  }
-  return null;
-}
-
-// Commands that would change who the gate takes orders from.
-function tamper(cmd) {
-  if (/\bCLAUDECODE\b/.test(cmd)) return 'CLAUDECODE';
-  for (const seg of tokenize(cmd)) {
-    const gi = seg.findIndex((w) => /^gate(\.js)?$/.test(base(w)));
-    if (gi >= 0 && seg[gi + 1] === 'rule' && seg[gi + 2] === 'drop') return 'gate rule drop';
-  }
-  return null;
-}
-
 const block = (out, tool, code, what, note) => ({
   ...out,
   exit: 2,
@@ -186,15 +153,26 @@ const block = (out, tool, code, what, note) => ({
 function guard(state, event, tree, rules) {
   const ev = event && typeof event === 'object' ? event : {};
   const start = ev.hook_event_name === 'SessionStart'; // the lock's own text; the rules follow it
-  const out = decide(start ? state : effective(state, rules), event, tree);
-  if (out.state) Object.assign(out.state, { sealed: [...state.sealed], forbidden: [...state.forbidden] });
+  const lists = start ? state : effective(state, rules);
+  const run = (e) => {
+    const o = decide(lists, e, tree);
+    if (o.state) Object.assign(o.state, { sealed: [...state.sealed], forbidden: [...state.forbidden] });
+    return o;
+  };
+  const out = run(event);
   if (ev.hook_event_name === 'PreToolUse' && out.exit === 0 && SHELL_TOOLS.has(ev.tool_name)) {
     const cmd = String((ev.tool_input && ev.tool_input.command) || '');
-    const t = tamper(cmd);
-    if (t) return block(out, ev.tool_name, 'GATE_TAMPER', t, 'Only the user changes who the gate takes orders from. Stop and tell the user.');
+    const t = tamper(cmd, out.state ? state.prove_hint : '');
+    if (t) return block(out, ev.tool_name, 'GATE_TAMPER', t.what, t.note);
     const d = denied(cmd, rules);
     if (d)
       return block(out, ev.tool_name, 'DENIED', `${d.value} (standing rule ${d.key})`, 'The user ruled this command out once, for every session. Do not work around it; if the task really needs it, stop and tell the user.');
+    // Read the line once more as a shell would run it: each command in the folder its `cd` put it
+    // in, and the line inside `bash -c "..."` too. This only adds blocks.
+    for (const st of out.state ? steps(cmd, ev.cwd || state.root) : []) {
+      const o = run({ ...ev, cwd: st.cwd, tool_input: { ...ev.tool_input, command: st.command } });
+      if (o.exit === 2) return o;
+    }
   }
   if (start && out.stdout && rules.length) out.stdout += `\n${context(rules)}`;
   return out;
@@ -209,10 +187,11 @@ function rulesOnly(root, event, rules) {
   if (name !== 'SessionStart' && name !== 'PreToolUse') return { state: null, exit: 0, stdout: '', stderr: '', record, quiet: true };
   const s = initState({ objective: 'standing rules (no lock)', root, base_tree: 'none', prove: 'none' });
   s.forbidden = ['.git/']; // only the gate's own storage; anything else is forbidden by a rule or not at all
+  s.prove_hint = ''; // no lock, so no prove command to protect
   let out = guard(s, ev, null, rules);
   if (out.record.codes[0] === 'OUTSIDE_ROOT') out = { ...out, exit: 0, stderr: '', record: { ...out.record, verdict: 'allow', codes: [] } };
   if (name === 'SessionStart') out.stdout = `Bloom Gate has no usable lock here: nothing is being proved. ${context(rules)}`;
   return { ...out, state: null, record: { ...out.record, status: 'RULES' }, quiet: out.exit !== 2 && name !== 'SessionStart' };
 }
 
-module.exports = { KINDS, RULE_CODES, MAX_ACTIVE, normalize, fold, planAdd, planDrop, effective, context, summary, denied, tamper, guard, rulesOnly };
+module.exports = { KINDS, RULE_CODES, MAX_ACTIVE, normalize, fold, planAdd, planDrop, effective, context, summary, guard, rulesOnly };

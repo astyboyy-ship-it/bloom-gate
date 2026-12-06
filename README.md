@@ -47,28 +47,29 @@ verdict:     PROVEN
 It catches an agent that **overclaims**:
 
 - stopping without a proof, on a failing proof, or on a tree that changed after the proof;
-- editing sealed files (your tests) or forbidden ones (`.claude/`, `.git/`), with the Edit tools or common shell writes;
+- editing sealed files (your tests) or forbidden ones (`.claude/`, `.git/`), with the Edit tools (a link
+  or short name is resolved to the real file first) or common shell writes;
 - changing files outside the declared scope;
 - "fixing" the failure only in a gitignored file or the environment (`UNEXPLAINED_PASS`);
-- replacing or removing the lock from inside a session.
+- replacing or removing the lock, or running the proof any way but the lock's exact command.
 
 It does **not** contain an agent that **attacks**. The agent runs as the same OS user as the gate and
 can, with effort, rewrite anything the gate reads. Bloom Gate is not a security sandbox. The shell check
-is a tripwire on common commands, not a parser of everything a shell can do. The authority is the Stop
-check, which hashes every non-ignored file.
+is a tripwire: it reads the words of a line, following `cd`, `( )` groups and `bash -c "…"`, and never
+runs a shell, so a variable, a substitution or a script file is invisible to it. The authority is the
+Stop check, which hashes every non-ignored file.
 
 ### Known bypasses
 
-Each is a real assertion kept as a `todo` test, so it shows up in every test run until it is closed:
+Each is a real assertion kept as a `todo` test, so it shows up in every test run until it is closed.
+The first four need a shell to be evaluated; the last two are outside what a tree hash can see.
 
 - `known bypass: interpreter one-liner writes a sealed file`
 - `known bypass: path assembled in a shell variable`
-- `known bypass: cd into the gate folder, then a relative write`
 - `known bypass: PowerShell path built with Join-Path`
-- `known bypass: environment injected into the proof`
-- `known bypass: a fix in a gitignored file plus any tracked in-scope change`
-- `known bypass: deny rule, an option value between the command words`
 - `known bypass: deny rule, the command name held in a variable`
+- `known bypass: an environment variable the proof inherits`
+- `known bypass: a fix in a gitignored file plus any tracked in-scope change`
 
 ## 60-second quickstart
 
@@ -99,8 +100,9 @@ Wired hooks: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `Stop`.
 
 **Permissions.** The block pre-approves one exact command for the Bash and PowerShell tools: the lock's
 own `node "<this install>/bin/gate.js" prove`, with no wildcard. In live runs that command ran unprompted,
-while `node --trace-warnings … prove` and `… prove 2>&1 | Out-String` needed approval, so the block
-message says to run it exactly as written. Claude Code ignores a project's `permissions.allow` until the
+while `node --trace-warnings … prove` and `… prove 2>&1 | Out-String` needed approval. The hook blocks
+every other form of it as well (an env prefix, a node option, a pipe, a `cd` before it), so the proof
+runs alone and as written. Claude Code ignores a project's `permissions.allow` until the
 workspace is trusted (start `claude` there once); until then pass the same rule with `--allowedTools`.
 `gate init` prints a note when the repo's `.claude` settings do not run this install. Each repo keeps
 its own `.git/gate/`; nothing is written to user settings. On Windows, hook commands run in Git Bash.
@@ -131,7 +133,8 @@ Rules only tighten: none can widen scope or change the proof or the caps, and a 
 that no rule set unblocks a tool call or turns a blocked stop into PROVEN. Inside a session an agent may
 record a new `seal`, `forbid` or `deny` (enforced, never quoted back into context); replacing, dropping
 and `say` are refused. With no lock, rules are a `PreToolUse` tripwire only: there is no base tree for
-`Stop` to check, files outside the repo are not checked, and an agent cannot set the first lock.
+`Stop` to check, files outside the repo are not checked, and an agent cannot set the first lock. A
+ledger that cannot be read enforces nothing; `SessionStart` says so.
 
 ## Reason codes
 
@@ -146,28 +149,20 @@ and `say` are refused. With no lock, rules are a `PreToolUse` tripwire only: the
 | `FORBIDDEN` | `.claude/`, `.git/` or a `--forbid` path was touched | Stop: forbidden and out-of-scope changes block |
 | `OUT_OF_SCOPE` | a change outside `--scope` | Stop: forbidden and out-of-scope changes block |
 | `OUTSIDE_ROOT` | an Edit tool aimed outside the repo | PreToolUse: out of scope, forbidden, outside root, .. escape |
-| `BLIND` | git cannot hash a path (an empty nested repo) | an empty nested repository is reported as BLIND, not a crash |
+| `BLIND` | git cannot hash a path (an empty nested repo) | an empty nested repository is reported as BLIND, not a crash, whatever language git speaks |
 | `ALIAS` | a Windows alias path (`GIT~1`, `a.js.`, `a.js::$DATA`) | PreToolUse: Windows aliases (8.3 names, trailing dots, data streams) are blocked |
-| `GATE_TAMPER` | a command touches `.git/gate` or runs `gate init` / `gate unlock` | shell tripwire: writes to sealed or forbidden paths and gate tampering are blocked |
+| `GATE_TAMPER` | a command touches `.git/gate`, runs `gate init` / `gate unlock`, or changes the prove command | the prove command runs alone and exactly as the lock wrote it; anything else is GATE_TAMPER |
 | `DENIED` | a command ruled out by a standing `deny` rule | deny rule: a denied command is blocked wherever it runs, and not when it is only text |
-| `GATE_ERROR` | the lock or the rule ledger is unreadable, or the snapshot failed: block once, then UNPROVEN | GATE_ERROR: a truncated, empty-object or old lock blocks Stop once, then releases UNPROVEN |
+| `GATE_ERROR` | the lock or the rule ledger is unreadable, the snapshot failed, or gate state cannot be saved: block once, then UNPROVEN | GATE_ERROR: a truncated, empty-object or old lock blocks Stop once, then releases UNPROVEN |
 
 Loop bounds: at most `--cap` (default 3) blocked stops per prompt, and at most `--same-cap` (default 2)
 blocks for the same reasons on the same tree, across prompts. A released failure is not re-blocked by
 "thanks". Errors never produce PROVEN, and hook exit codes are only 0 or 2.
 
-## Measured costs (Windows 11, Node 24, Git 2.56, `npm run stress`)
+## Measured costs
 
-20,000 files of 2 KB, `core.autocrlf=true`. Two runs on the same laptop; the slower one is shown, the
-faster in brackets.
-
-| step | time |
-|---|---|
-| `PreToolUse` hook (node start alone: 146 ms) | 172 ms [130] |
-| `Stop` hook, repeat | 0.83 s [0.57] |
-| `gate prove` after a one-file fix | 1.4 s [1.2] |
-| `gate verify` (fresh index, by design) | 52 s [26] |
-| `gate init` (builds the index from scratch, once) | 194 s [125] |
+On 20,000 files (Windows 11, Node 24, `npm run stress`): `PreToolUse` 172 ms, a repeat `Stop` 0.83 s,
+`gate prove` 1.4 s, `gate verify` 52 s, `gate init` 194 s. The table is in [docs/costs.md](docs/costs.md).
 
 ## Hard limits
 
@@ -182,7 +177,10 @@ faster in brackets.
 - **Hooks trust git's stat cache**: an edit made while a snapshot is hashing can be missed; `gate verify` re-hashes all.
 - **One lock per worktree**, stored in that worktree's git dir under `gate/`.
 - **The pre-approved prove rule is an exact path.** Move the clone and `gate hooks --write` must run
-  again; a path containing `*`, `(` or `)` is untested against Claude Code's rule parser.
+  again. `gate init` and `gate hooks` refuse an install path containing `*`, `"`, `$` or a backtick; a
+  path containing `(` or `)` is untested against Claude Code's rule parser.
+- **The proof inherits its environment.** The hook refuses a changed prove command; it cannot see a
+  variable set outside that command, or a script that runs the proof for the agent.
 - **Standing rules are not shared**: the ledger is never committed. A `deny` rule has no `Stop` check
   behind it, and the human/agent line is a single environment variable (`CLAUDECODE`).
 - Contents of nested repositories with commits are invisible; only their HEAD is hashed.
@@ -192,7 +190,7 @@ faster in brackets.
 ## Development
 
 `node --test` runs everything; `npm run stress` and `npm run demo` are separate. `src/decide.js` is pure
-(no fs, clock, env or require), `src/rules.js` is pure on top of it, and both are replayed against recorded hook payloads in `fixtures/`, scrubbed by
+(no fs, clock, env or require); `src/rules.js` and `src/shell.js` are pure on top of it. They are replayed against recorded hook payloads in `fixtures/`, scrubbed by
 `scripts/scrub-fixtures.js`. `test/docs.test.js` fails if this README names a code, event, command or test
 the code does not have, or the reverse.
 
