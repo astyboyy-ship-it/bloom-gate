@@ -104,8 +104,8 @@ tree. It runs nothing and prints commit ids, codes, paths and counts, never a li
 ## In CI, with bloom-boundary
 
 `gate attest` judges what a change does to the code and its tests. bloom-boundary
-([bloom-boundary-kit](https://github.com/astyboyy-ship-it/bloom-boundary-kit), branch `feat/posture-gate`,
-Node 22.18+) judges what a workspace lets an agent do: its MCP servers, tools and controls. Run together, a
+([bloom-boundary-kit](https://github.com/astyboyy-ship-it/bloom-boundary-kit), Node 22.18+) judges what a
+workspace lets an agent do: its MCP servers, tools and controls. Run together, a
 change can neither weaken the tests nor quietly widen the agent's tools. One Ed25519 key signs both: Gate
 signs under `BLOOM-GATE-ATTESTATION-v1` and bloom-boundary under `BLOOM-BOUNDARY-PROOF-v1`, so a signature
 from one can never pass as the other, and each verifier refuses the other's file.
