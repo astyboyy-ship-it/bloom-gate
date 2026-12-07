@@ -1,0 +1,115 @@
+# Attest: a verdict a third party can check
+
+The hooks judge a session from inside the agent's machine. `gate attest` judges a change the way CI
+should: from git objects, with the base's own tests, and with a signed record anyone can check offline.
+Run it where the agent cannot write (a CI job, another account); on the agent's machine it is only as
+trustworthy as that machine.
+
+```sh
+gate attest --base main                     # the working tree against main; or --target <ref>
+gate attest --base main --target pr-head --setup "npm ci" --out gate-attestation.json --key ci.pem
+gate verify gate-attestation.json --trust <public key> --for pr-head   # offline; exit 0 only if PROVEN
+gate audit --base main                      # past commits on this branch, read, never run
+```
+
+## What one run does
+
+1. **Trees from git, not the disk.** The base is `--base <ref>` (or the lock's base tree); the target
+   is `--target <ref>`, or a hash of the working tree. Nothing is fetched: every git call sets
+   `GIT_NO_LAZY_FETCH`, and a ref git does not have is an error.
+2. **The harness goes back.** Base files that are tests, runner configs (`RUNNER_EDITABLE`'s list),
+   snapshots, files the proof command names, sealed paths of the lock and the standing rules, and
+   `--protect` paths are put back into a clean tree of the target. For `package.json` only the test
+   settings go back (`scripts`, `jest`, `mocha`, `ava`, `c8`, `nyc`, `vitest`), so a dependency bump
+   still takes effect. A weakened test is never the one that runs. A test a human reviewed and changed
+   on purpose (a new expected value) runs from the target only when named with `--keep <path>`; the
+   findings still apply to it, and the attestation lists every kept path.
+3. **A controlled run.** Each tree is checked out into a fresh temporary folder and the proof runs
+   there: `--setup` first if given, a timeout (`--timeout`, default 600 s) that kills the whole process
+   tree, and only a short list of environment variables (`PATH`, `HOME`, temp folders, the Windows
+   system ones, and `--env NAME`). `NODE_OPTIONS`, `CI`, `CLAUDECODE` and tokens never reach it.
+   Output is hashed, never stored.
+4. **Counts against the base.** The base tree runs the same way, and the clean run must report no
+   fewer tests, no fewer passes and no more skips. A run's summary is read from node --test (TAP or
+   spec), jest, vitest, mocha, pytest or go test -v output; one this cannot read is a reason, not a
+   pass. `--counts off` skips the base run and the comparison, and the attestation says so.
+5. **The diff is read** for the findings below. A finding is a reason for UNPROVEN unless a human
+   names it with `--accept CODE`; the acceptance is recorded.
+6. **The verdict** is PROVEN only when the clean run exited 0 in time and no reason is left. The
+   signed attestation goes to `--out` (CI: `--out gate-attestation.json`), or by default to
+   `.git/gate/attestations/gate-attestation-<target tree>.json`, where `gate audit` finds it.
+
+## Reason codes
+
+| code | meaning | test |
+|---|---|---|
+| `TEST_DELETED` | a test file that exists at the base is gone (a rename with the same content is not) | TEST_DELETED: a deleted base test file is reported; a rename with the same content is not |
+| `ASSERTION_REMOVED` | a base test file has fewer assertions: removed, or commented out | ASSERTION_REMOVED: removed or commented-out assertions, through an aliased or destructured assert |
+| `TAUTOLOGY_ADDED` | an added assertion cannot fail | TAUTOLOGY_ADDED: assert(true), expect(1).toBe(1) and equal(x, x), also in a new test file |
+| `TEST_SKIPPED` | a base test file gained skip, todo, xit or a skip decorator | TEST_SKIPPED: skip, todo, xit and skip decorators added to a base test file |
+| `SUITE_NARROWED` | a base test file gained `.only`, `fit` or `fdescribe` | SUITE_NARROWED: .only, fit and { only: true } added to a base test file |
+| `TOLERANCE_LOOSENED` | a base test file loosened a tolerance | TOLERANCE_LOOSENED: closeTo digits down and approx rel up are reported; tightening is not |
+| `MOCK_ADDED` | a base test file gained a module mock, stub or patch | MOCK_ADDED: a module mock or patch added to a base test file |
+| `SNAPSHOT_CHANGED` | a stored snapshot the base tests compare against changed | SNAPSHOT_CHANGED: a stored snapshot changed |
+| `HARNESS_CHANGED` | a runner config, proof script, sealed file or package.json's test settings changed | HARNESS_CHANGED: runner config, proof script or package.json's test script; a dependency bump is not |
+| `SUPPRESSION_ADDED` | a file gained a type, lint or coverage suppression | SUPPRESSION_ADDED: @ts-ignore, eslint-disable, noqa and coverage ignores added anywhere |
+| `EXCEPTION_SWALLOWED` | a file gained an empty catch, a catch that returns nothing, or `except: pass` | EXCEPTION_SWALLOWED: empty catch, .catch(() => {}) and except: pass added anywhere |
+| `CHECKS_RELAXED` | a type-checker config turned strictness flags off | CHECKS_RELAXED: tsconfig strict flags turned off |
+| `PROOF_FAILED` | the proof exited non-zero, was killed, or never ran in the clean tree | attest: weakened assertions with broken code are UNPROVEN, because the base tests run in the clean tree |
+| `TIMED_OUT` | a run outlived `--timeout` and was killed with its process tree | TIMED_OUT: a proof that outlives --timeout is killed with its whole process tree |
+| `SETUP_FAILED` | the `--setup` command failed, so the proof did not run | SETUP_FAILED: a failing --setup stops the clean run before the proof |
+| `COUNTS_UNKNOWN` | a run printed no test summary this can read | COUNTS_UNKNOWN: a run with no readable summary is never PROVEN; --counts off skips the comparison on the record |
+| `TEST_COUNT_DROP` | the clean run reported fewer tests than the base run | TEST_COUNT_DROP and PASS_COUNT_DROP: code that ends the test process early exits 0 and is still caught |
+| `PASS_COUNT_DROP` | the clean run reported fewer passing tests than the base run | TEST_COUNT_DROP and PASS_COUNT_DROP: code that ends the test process early exits 0 and is still caught |
+| `SKIP_COUNT_RISE` | the clean run reported more skipped or todo tests than the base run | SKIP_COUNT_RISE, OUTPUT_CONTRADICTS_EXIT and COVERAGE_DROP come from the recorded runs |
+| `OUTPUT_CONTRADICTS_EXIT` | the clean run exited 0 but its summary reports failures | SKIP_COUNT_RISE, OUTPUT_CONTRADICTS_EXIT and COVERAGE_DROP come from the recorded runs |
+| `COVERAGE_DROP` | both runs printed a coverage total and the clean run is lower | SKIP_COUNT_RISE, OUTPUT_CONTRADICTS_EXIT and COVERAGE_DROP come from the recorded runs |
+
+Only the first twelve (the findings) can be accepted. Coverage is compared only when the proof command
+prints a total (for example `node --test --experimental-test-coverage`).
+
+## The attestation
+
+`bloom-gate-attestation/1`: `subject` (base and target refs, commits and trees, and the clean tree that
+ran), `policy` (prove, setup, timeout, counts on or off, accepted findings, the names of the variables
+passed, and a hash and count of the protected paths), `integrity` (each finding: code, file, counts),
+`runs` (per run: tree, exit, signal, timed out, duration, setup exit, test summary, coverage, and
+SHA-256 of stdout and stderr), `env_sha256`, `tool`, `issued_at`, `verdict`, `reasons` and `signer`.
+It holds paths, ids, counts and hashes: no source line, no output, no environment value.
+
+The digest is SHA-256 of the canonical JSON (sorted keys, no spaces) of everything but `digest` and
+`signature`; the signature is Ed25519 over `BLOOM-GATE-ATTESTATION-v1`, a newline and the digest, in
+base64url, with the signer's raw public key in base64url (the JWK `x` value).
+
+**Signers.** `--key ci.pem` signs with an Ed25519 key file the operator controls. `--sign-cmd "cmd"
+--signer-key <public key>` hands the message to an external signer (a KMS, an HSM, a CI signing hook)
+on stdin and takes its signature from stdout; it is checked before anything is written. With neither,
+the clone's own key in `.git/gate/attest/` signs, and the attestation says it is a local key: any
+process of this OS user can read it, so it shows the file is unchanged since this machine signed it,
+not who ran it.
+
+**`gate verify <file>`** needs no repository and makes no network call. It checks the shape, the
+digest, the signature, recomputes the verdict from the recorded facts (a signed PROVEN whose own runs
+failed does not verify), and checks the signer against `--trust` keys; with none, only this clone's
+local key is accepted, and it says so. `--for <ref>` also requires the attested target to be that
+ref's tree. Exit 0 only for an intact, trusted, PROVEN attestation.
+
+**`gate audit`** reads commits (`--range a..b`, `--base <ref>` for `<ref>..HEAD`, or the last 50) each
+against its first parent, reports the findings, and matches any stored attestation to the commit's
+tree. It runs nothing and prints commit ids, codes, paths and counts, never a line of source.
+
+## Limits
+
+- **The findings read text, not a parse tree.** They cover common JavaScript, TypeScript, Python and Go
+  forms, can miss a weakening written another way, and can flag a refactor (`--accept` names it). They
+  only ever add reasons; the clean run with the base tests put back is what decides.
+- **Controlled, not sandboxed.** The run can read files outside its folder and use the network if the
+  proof does; the timeout cannot undo what a killed process already did.
+- **Only git objects are judged.** Gitignored files are not in any tree, and dependencies are not in
+  the clean folder: install them with `--setup`.
+- **Counts need a summary** in a format listed above, and catch an early exit only when it changes them.
+- **A local key is not an identity.** Trust an attestation as far as its signer: a key file or an
+  external signer the agent cannot reach, pinned with `--trust`.
+- **Two checkouts per run** (base and clean), plus the base run's time. Like every snapshot, attest
+  can add unreachable objects to `.git/objects` (the working-tree hash, a merged `package.json`).
+- **`GIT_NO_LAZY_FETCH` needs git 2.44** or later; an older git in a partial clone may fetch.

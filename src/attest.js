@@ -1,0 +1,203 @@
+'use strict';
+// gate-attestation.json: which trees were judged, how, what was found and the verdict, as canonical
+// JSON (sorted keys, no spaces) signed with Ed25519 over "BLOOM-GATE-ATTESTATION-v1\n" + its SHA-256.
+// verdictOf() is the one rule: `gate attest` applies it to write the verdict, and `gate verify <file>`
+// applies it again, so a signed PROVEN whose own facts say otherwise does not verify. Signers: a key
+// file the operator controls (--key), an external signer such as a KMS or a CI hook (--sign-cmd), or
+// this clone's own key, labeled local because any process of this OS user can read it.
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { spawnSync } = require('node:child_process');
+const { FINDINGS } = require('./integrity');
+const { GateError } = require('./util');
+
+const SCHEMA = 'bloom-gate-attestation/1';
+const DOMAIN = 'BLOOM-GATE-ATTESTATION-v1';
+// Reasons from the runs. Unlike a finding, none of these can be accepted: --counts off is the only way
+// to skip the count checks, and it is recorded in the attestation.
+const RUN_CODES = {
+  PROOF_FAILED: 'the proof exited non-zero, was killed, or never ran in the clean tree',
+  TIMED_OUT: 'a run outlived --timeout and was killed with its whole process tree',
+  SETUP_FAILED: 'the --setup command failed in the clean tree, so the proof did not run there',
+  COUNTS_UNKNOWN: 'a run printed no test summary this can read (--counts off skips the comparison on purpose)',
+  TEST_COUNT_DROP: 'the clean run reported fewer tests than the base run',
+  PASS_COUNT_DROP: 'the clean run reported fewer passing tests than the base run',
+  SKIP_COUNT_RISE: 'the clean run reported more skipped or todo tests than the base run',
+  OUTPUT_CONTRADICTS_EXIT: 'the clean run exited 0 but its own summary reports failures',
+  COVERAGE_DROP: 'both runs printed a coverage total and the clean run is lower',
+};
+const CODES = { ...FINDINGS, ...RUN_CODES };
+
+const canonical = (v) => {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
+  if (v && typeof v === 'object') {
+    const keys = Object.keys(v).filter((k) => v[k] !== undefined).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(v);
+};
+const sha256 = (s) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
+const message = (digest) => Buffer.from(`${DOMAIN}\n${digest}`, 'utf8');
+
+// The verdict the recorded facts give. PROVEN only when the clean run exited 0 within its time, every
+// finding was accepted by name, and (counts on) both runs printed a summary and the clean one has no
+// fewer tests or passes and no more skips. Errors and unreadable output are reasons, never a pass.
+function verdictOf(d) {
+  const reasons = [];
+  const add = (c) => reasons.includes(c) || reasons.push(c);
+  const t = d.runs.target;
+  const b = d.runs.baseline;
+  if (t.setup_exit !== null && t.setup_exit !== 0) add('SETUP_FAILED');
+  if (t.timed_out || (b && b.timed_out)) add('TIMED_OUT');
+  if (t.exit !== 0) add('PROOF_FAILED');
+  for (const f of d.integrity) if (!d.policy.accepted.includes(f.code)) add(f.code);
+  if (d.policy.counts === 'on') {
+    const [tc, bc] = [t.counts, b && b.counts];
+    if (!tc || !bc) add('COUNTS_UNKNOWN');
+    else {
+      if (tc.tests < bc.tests) add('TEST_COUNT_DROP');
+      if (tc.pass < bc.pass) add('PASS_COUNT_DROP');
+      if (tc.skipped > bc.skipped) add('SKIP_COUNT_RISE');
+    }
+    if (tc && t.exit === 0 && tc.fail > 0) add('OUTPUT_CONTRADICTS_EXIT');
+    if (t.coverage !== null && b && b.coverage !== null && t.coverage < b.coverage) add('COVERAGE_DROP');
+  }
+  return { verdict: reasons.length ? 'UNPROVEN' : 'PROVEN', reasons };
+}
+
+const OID = /^[0-9a-f]{40}([0-9a-f]{24})?$/; // a git object id, SHA-1 or SHA-256
+const H64 = /^[0-9a-f]{64}$/;
+const KEY = /^[A-Za-z0-9_-]{43}$/;
+const SIG = /^[A-Za-z0-9_-]{86}$/;
+const obj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+const int = (x) => Number.isInteger(x) && x >= 0;
+const countsOk = (c) => obj(c) && typeof c.format === 'string' && ['tests', 'pass', 'fail', 'skipped'].every((k) => int(c[k]));
+const runOk = (x) =>
+  obj(x) &&
+  OID.test(x.tree) &&
+  [x.exit, x.setup_exit].every((e) => e === null || Number.isInteger(e)) &&
+  (x.signal === null || typeof x.signal === 'string') &&
+  typeof x.timed_out === 'boolean' &&
+  int(x.duration_ms) &&
+  H64.test(x.stdout_sha256) &&
+  H64.test(x.stderr_sha256) &&
+  (x.counts === null || countsOk(x.counts)) &&
+  (x.coverage === null || Number.isFinite(x.coverage));
+
+// What is wrong with the shape of an attestation; empty when every field has the right type.
+function shapeProblems(d) {
+  if (!obj(d)) return ['malformed: not a JSON object'];
+  const p = [];
+  const need = (ok, what) => ok || p.push(`malformed: ${what}`);
+  need(d.schema === SCHEMA, `schema is not ${SCHEMA}`);
+  const s = obj(d.subject) ? d.subject : {};
+  for (const k of ['base', 'target']) need(obj(s[k]) && typeof s[k].ref === 'string' && OID.test(s[k].tree) && (s[k].commit === null || OID.test(s[k].commit)), `subject.${k}`);
+  need(OID.test(s.run_tree), 'subject.run_tree');
+  const pol = obj(d.policy) ? d.policy : {};
+  need(typeof pol.prove === 'string' && (pol.setup === null || typeof pol.setup === 'string'), 'policy.prove or policy.setup');
+  need(Number.isInteger(pol.timeout_s) && pol.timeout_s > 0 && ['on', 'off'].includes(pol.counts), 'policy.timeout_s or policy.counts');
+  need(Array.isArray(pol.accepted) && pol.accepted.every((c) => Object.hasOwn(FINDINGS, c)), 'policy.accepted');
+  need(['env', 'kept'].every((k) => Array.isArray(pol[k]) && pol[k].every((x) => typeof x === 'string')), 'policy.env or policy.kept');
+  need(obj(pol.protected) && int(pol.protected.count) && H64.test(pol.protected.sha256), 'policy.protected');
+  need(Array.isArray(d.integrity) && d.integrity.every((f) => obj(f) && Object.hasOwn(FINDINGS, f.code) && typeof f.file === 'string' && typeof f.detail === 'string'), 'integrity');
+  const runs = obj(d.runs) ? d.runs : {};
+  need(runOk(runs.target), 'runs.target');
+  need(runs.baseline === null ? pol.counts === 'off' : runOk(runs.baseline), 'runs.baseline (required when counts are compared)');
+  need(H64.test(d.env_sha256) && obj(d.tool) && d.tool.name === 'bloom-gate', 'env_sha256 or tool');
+  need(typeof d.issued_at === 'string' && !Number.isNaN(Date.parse(d.issued_at)), 'issued_at');
+  need(['PROVEN', 'UNPROVEN'].includes(d.verdict) && Array.isArray(d.reasons) && d.reasons.every((c) => Object.hasOwn(CODES, c)), 'verdict or reasons');
+  const sg = obj(d.signer) ? d.signer : {};
+  need(['local', 'key-file', 'external'].includes(sg.kind) && KEY.test(sg.public_key) && typeof sg.label === 'string', 'signer');
+  need(H64.test(d.digest) && SIG.test(d.signature), 'digest or signature');
+  return p;
+}
+
+function verifySignature(publicKey, digest, signature) {
+  try {
+    const key = crypto.createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: publicKey }, format: 'jwk' });
+    const sig = Buffer.from(signature, 'base64url');
+    return sig.toString('base64url') === signature && crypto.verify(null, message(digest), key, sig);
+  } catch {
+    return false;
+  }
+}
+
+// ---------- signers: { kind, label, public_key, sign(message) -> base64url } ----------
+
+const publicOf = (key) => crypto.createPublicKey(key).export({ format: 'jwk' }).x;
+function keySigner(privateKey, kind, label) {
+  if (privateKey.asymmetricKeyType !== 'ed25519') throw new GateError('the signing key must be Ed25519');
+  return { kind, label, public_key: publicOf(privateKey), sign: (m) => crypto.sign(null, m, privateKey).toString('base64url') };
+}
+const LOCAL_LABEL = 'local key of this clone: any process of this OS user can read it; it shows the file is unchanged since this machine signed it, not who ran it';
+const localFile = (gateDir) => path.join(gateDir, 'attest', 'local-ed25519.pem');
+
+function localSigner(gateDir) {
+  const file = localFile(gateDir);
+  if (!fs.existsSync(file)) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const { privateKey } = crypto.generateKeyPairSync('ed25519');
+    try {
+      fs.writeFileSync(file, privateKey.export({ format: 'pem', type: 'pkcs8' }), { mode: 0o600, flag: 'wx' });
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e; // another run made it first: use theirs
+    }
+  }
+  return keySigner(crypto.createPrivateKey(fs.readFileSync(file)), 'local', LOCAL_LABEL);
+}
+const localPublic = (gateDir) => (fs.existsSync(localFile(gateDir)) ? publicOf(crypto.createPrivateKey(fs.readFileSync(localFile(gateDir)))) : null);
+
+function fileSigner(file) {
+  let key;
+  try {
+    key = crypto.createPrivateKey(fs.readFileSync(file));
+  } catch (e) {
+    throw new GateError(`--key ${file}: not a readable private key (${e.code || 'unrecognized format'})`);
+  }
+  return keySigner(key, 'key-file', 'key file held by the operator');
+}
+
+// A KMS, HSM or CI signing hook: the command reads the message on stdin and prints its Ed25519
+// signature (base64 or base64url). --signer-key names the public key it signs for, since the
+// key is part of what is signed; the signature is checked against it before anything is written.
+function commandSigner(cmd, publicKey) {
+  if (!KEY.test(String(publicKey))) throw new GateError('--sign-cmd needs --signer-key <its Ed25519 public key: 43 base64url characters>');
+  const sign = (m) => {
+    const res = spawnSync(cmd, { shell: true, input: m, timeout: 60000, windowsHide: true, encoding: 'utf8' });
+    if (res.status !== 0) throw new GateError(`the --sign-cmd command failed (exit ${res.status}); nothing was written`);
+    return Buffer.from(res.stdout.trim(), 'base64').toString('base64url');
+  };
+  return { kind: 'external', label: 'external signer (--sign-cmd)', public_key: publicKey, sign };
+}
+
+// Signs body (everything but signer, digest and signature) and checks the signature before returning.
+function seal(body, signer) {
+  const doc = { ...body, signer: { kind: signer.kind, label: signer.label, public_key: signer.public_key } };
+  const digest = sha256(canonical(doc));
+  const signature = signer.sign(message(digest));
+  if (!verifySignature(doc.signer.public_key, digest, signature)) throw new GateError('the signature does not verify under the signer key; nothing was written');
+  return { ...doc, digest, signature };
+}
+
+// Offline check: shape, digest, signature, the verdict recomputed from the facts, and the signer
+// against the --trust keys (or, with none given, this clone's local key, said out loud).
+function check(doc, o = {}) {
+  const problems = shapeProblems(doc);
+  const notes = [];
+  if (problems.length) return { problems, notes };
+  const { digest, signature, ...body } = doc;
+  if (sha256(canonical(body)) !== digest) problems.push('the digest does not match the contents: edited after signing');
+  else if (!verifySignature(doc.signer.public_key, digest, signature)) problems.push('the signature does not verify under the signer key');
+  const v = verdictOf(doc);
+  if (v.verdict !== doc.verdict || canonical(v.reasons) !== canonical(doc.reasons))
+    problems.push(`the recorded verdict does not follow from the recorded facts, which give ${v.verdict}${v.reasons.length ? `: ${v.reasons.join(', ')}` : ''}`);
+  const key = doc.signer.public_key;
+  if (o.trust && o.trust.length) {
+    if (!o.trust.includes(key)) problems.push('signed by a key that is not in --trust');
+  } else if (o.local && key === o.local) notes.push("trusted as this clone's local key, since no --trust was given");
+  else problems.push('the signer is not pinned: pass --trust <public key>');
+  return { problems, notes };
+}
+
+module.exports = { SCHEMA, DOMAIN, CODES, RUN_CODES, KEY, canonical, verdictOf, shapeProblems, seal, check, localSigner, localPublic, fileSigner, commandSigner };

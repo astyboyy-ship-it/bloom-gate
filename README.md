@@ -84,10 +84,12 @@ gate unlock                   # human only: archives the lock to .git/gate/archi
 | `gate hooks` | human | prints the settings block for this install; `--write` merges it into this repo's `.claude/settings.local.json`, keeping everything else in it, and writes no other file |
 | `gate hook` | Claude Code | reads a hook payload on stdin; exit 2 blocks, anything else is exit 0 |
 | `gate prove` | agent | runs the proof, records `{ tree, exit }` |
-| `gate verify` | human | recomputes everything from a fresh index; writes no gate state |
+| `gate verify` | human | recomputes everything from a fresh index; writes no gate state. `gate verify <file>` checks an attestation offline |
 | `gate unlock` | human | refused inside a Claude Code session (`CLAUDECODE` is set) |
 | `gate rule` | human (an agent may add, never change) | `add`, `drop`, `list` standing rules; see below |
 | `gate signal` | anyone | HIT, BORDERLINE or MISS from named checks on this tree; writes no gate state |
+| `gate attest` | CI, or a human | judges a change from a clean tree with the base's tests put back; writes a signed attestation |
+| `gate audit` | anyone | reads past commits for weakened tests and checks; runs nothing |
 
 Wired hooks: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `Stop`.
 
@@ -97,6 +99,17 @@ it (an env prefix, a node option, a pipe, a `cd` before it). Claude Code ignores
 `permissions.allow` until the workspace is trusted (start `claude` there once); until then pass the same
 rule with `--allowedTools`. `gate init` notes when this repo's `.claude` settings do not run this
 install. Each repo keeps its own `.git/gate/`; on Windows, hook commands run in Git Bash.
+
+## Attest: a verdict a third party can check
+
+`gate attest --base main` judges the working tree (or `--target <ref>`) the way CI should, from git
+objects only. It puts every base test, runner and proof file back into a clean tree, so a weakened
+test is never the one that runs. It runs the proof there with a timeout and a short environment, and
+compares test counts with a run of the base: an implementation that ends the test process early exits
+0 and is still caught. It reads the diff for removed or tautological assertions, skips, `.only`,
+looser tolerances, suppressions and empty catches. It signs a `gate-attestation.json` that
+`gate verify <file> --trust <key>` checks offline. `gate audit` reads past commits the same way.
+Codes, schema, signers and limits: [docs/attest.md](docs/attest.md).
 
 ## Spec: what PROVEN will mean, before you lock
 
@@ -171,7 +184,7 @@ The full list is in [docs/limits.md](docs/limits.md). The ones to know first:
 ## Development
 
 `node --test` runs everything; `npm run stress` and `npm run demo` are separate. `src/decide.js` is pure
-(no fs, clock, env or require), as are `src/rules.js`, `src/shell.js`, `src/spec.js` and `src/signal.js`;
+(no fs, clock, env or require), as are `src/rules.js`, `src/shell.js`, `src/spec.js`, `src/signal.js` and `src/integrity.js`;
 decide and rules are replayed against recorded hook payloads in `fixtures/`. `test/docs.test.js` fails if
 this README or `docs/` names a code, risk, check, event, command or test the code does not have, or the
 reverse. Measured on 20,000 files (Windows 11, Node 24): `PreToolUse` 172 ms, a repeat `Stop` 0.83 s,

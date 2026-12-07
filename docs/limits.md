@@ -34,5 +34,8 @@ first few; this is the full list. The known bypasses, each kept as a `todo` test
 - **Standing rules are not shared**: the ledger is never committed. A `deny` rule has no `Stop` check
   behind it.
 - Contents of nested repositories with commits are invisible; only their HEAD is hashed.
+- **`gate attest` is as trustworthy as where it runs and who signs.** Its findings read text, not a
+  parse tree; its runs are controlled, not sandboxed; a local key is not an identity. The full list
+  is in [docs/attest.md](docs/attest.md).
 - **Linux and macOS are tested in CI only**: the tests and the demo pass on the `ubuntu`, `macos` and
   `windows` runners with Node 20, 22 and 24. The costs and live runs were measured on Windows.

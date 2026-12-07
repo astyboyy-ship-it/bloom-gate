@@ -18,7 +18,7 @@ const CORE = read('src/decide.js');
 const CLI = read('bin/gate.js');
 const RULES = read('src/rules.js');
 const DOCS = fs.readdirSync(path.join(ROOT, 'docs')).map((f) => `docs/${f}`);
-const SOURCES = ['src/decide.js', 'src/hooks.js', 'src/rules.js', 'src/shell.js', 'src/spec.js', 'src/signal.js', 'src/evidence.js', 'src/ledger.js', 'src/adopt.js', 'src/snapshot.js', 'src/util.js', 'bin/gate.js'];
+const SOURCES = ['src/decide.js', 'src/hooks.js', 'src/rules.js', 'src/shell.js', 'src/spec.js', 'src/signal.js', 'src/evidence.js', 'src/ledger.js', 'src/adopt.js', 'src/snapshot.js', 'src/util.js', 'src/integrity.js', 'src/clean.js', 'src/attest.js', 'src/attestcmd.js', 'bin/gate.js'];
 const lines = (src) => src.split(/\r?\n/);
 // `| `CODE` | ... |` rows of a markdown table, as arrays of trimmed cells
 const rows = (text) => lines(text).filter((l) => /^\| `[A-Z_]+` \|/.test(l)).map((l) => l.split('|').slice(1, -1).map((c) => c.trim()));
@@ -81,6 +81,16 @@ test('docs/spec.md lists exactly the risks src/spec.js can raise, each with a re
   assert.deepEqual(lines(doc).slice(at + 2).filter((l) => l.startsWith('- ')).map((l) => l.slice(2)), NOT_CHECKED);
   for (const code of Object.keys(RISKS)) assert.ok(read('src/spec.js').includes(`'${code}'`) || code === 'PROOF_PASSES', `${code} is listed but never raised`);
   assert.ok(CLI.includes("'PROOF_PASSES'"), 'gate init raises PROOF_PASSES');
+});
+
+test('docs/attest.md lists exactly the attestation codes, each with a real test; src/integrity.js stays pure', () => {
+  const { CODES } = require('../src/attest');
+  const table = rows(read('docs/attest.md'));
+  assert.deepEqual(table.map((r) => r[0].replace(/`/g, '')), Object.keys(CODES));
+  const titles = testTitles();
+  for (const r of table) assert.ok(titles.has(r[2]), `docs/attest.md cites a test that does not exist: "${r[2]}"`);
+  const requires = [...read('src/integrity.js').matchAll(/require\('([^']+)'\)/g)].map((m) => m[1]);
+  assert.deepEqual(requires, ['./spec'], 'integrity.js reads no fs, clock or env');
 });
 
 test('docs/signal.md states the checks and the verdict rule exactly as src/signal.js runs them', () => {

@@ -13,6 +13,9 @@
 //   gate hooks [--write]  print the Claude Code settings block for this install, or merge it into
 //                         this repo's .claude/settings.local.json (humans only; src/adopt.js)
 //   gate rule add|drop|list   standing rules that hold in every session (src/ledger.js)
+//   gate attest [--base ref] [--target ref]   judge a change from a clean tree; signed attestation
+//   gate verify <attestation> [--trust key]   check one offline;  gate audit   read past commits
+//                         (src/attestcmd.js)
 // Runtime state: <git dir>/gate/ (lock.json, rules.jsonl, log.jsonl, index, archive/).
 const fs = require('node:fs');
 const path = require('node:path');
@@ -288,6 +291,7 @@ function cmdProve() {
 }
 
 function cmdVerify(argv) {
+  if (argv[0] && !argv[0].startsWith('--')) return require('../src/attestcmd').verifyFile(argv[0], argv.slice(1));
   const f = flags(argv);
   const r = mustRepo();
   const lk = readLock(r);
@@ -359,15 +363,19 @@ function cmdHooks(argv) {
 }
 
 const cmdRule = (argv) => ledger.cmd(argv, mustRepo(), isAgent() ? 'agent' : 'human', log);
+const cmdAttest = (argv) => require('../src/attestcmd').attest(argv, mustRepo(), readLock);
+const cmdAudit = (argv) => require('../src/attestcmd').audit(argv, mustRepo(), readLock);
 
-const cmds = { init: cmdInit, spec: cmdSpec, hook: cmdHook, prove: cmdProve, verify: cmdVerify, unlock: cmdUnlock, hooks: cmdHooks, rule: cmdRule, signal: cmdSignal };
+const cmds = { init: cmdInit, spec: cmdSpec, hook: cmdHook, prove: cmdProve, verify: cmdVerify, unlock: cmdUnlock, hooks: cmdHooks, rule: cmdRule, signal: cmdSignal, attest: cmdAttest, audit: cmdAudit };
 const [cmd, ...rest] = process.argv.slice(2);
 if (!cmds[cmd]) {
   process.stderr.write(`usage: gate ${Object.keys(cmds).join('|')}\n`);
   process.exit(64);
 }
-try {
-  process.exitCode = cmds[cmd](rest);
-} catch (e) {
-  process.exitCode = cmd === 'hook' ? 0 : fail(e.message);
-}
+// attest is async; every other command returns its exit code at once.
+Promise.resolve()
+  .then(() => cmds[cmd](rest))
+  .then(
+    (code) => (process.exitCode = code),
+    (e) => (process.exitCode = cmd === 'hook' ? 0 : fail(e.message)),
+  );
