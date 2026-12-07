@@ -20,13 +20,16 @@ function retry(fn) {
 
 class GateError extends Error {}
 
-// --name value pairs; a flag with no value is true. Repeated flags collect into a list.
+// --name value pairs; a flag with no value is true. Repeated flags collect into a list. A value may itself begin
+// with "--": one Ed25519 public key in about 4,096 does. So the next word ends a flag only if it reads like an
+// option name (lowercase words and hyphens, as every gate option is) or is a bare "--".
+const OPTION = /^--(?:[a-z][a-z-]*)?$/;
 function flags(argv) {
   const o = {};
   for (let i = 0; i < argv.length; i++) {
     const m = /^--([\w-]+)$/.exec(argv[i]);
     if (!m) continue;
-    const v = argv[i + 1] !== undefined && !argv[i + 1].startsWith('--') ? argv[++i] : true;
+    const v = argv[i + 1] !== undefined && !OPTION.test(argv[i + 1]) ? argv[++i] : true;
     (o[m[1]] = o[m[1]] || []).push(v);
   }
   return o;

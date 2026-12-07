@@ -347,6 +347,22 @@ test('verify: an edited, re-signed or self-contradicting attestation is INVALID'
   assert.equal(check(proven.doc).status, 0, 'the untouched one still verifies');
 });
 
+test('verify: a --trust key that begins with "--" is still a key (about one Ed25519 key in 4,096 does)', () => {
+  assert.ok(proven, 'needs the PROVEN attestation above');
+  const dir = tmp('bloom-gate-dashkey-');
+  // A fixed seed whose public key starts with "--", so this never depends on a random draw.
+  const seed = Buffer.from('2677bbdb40a220c7be4187229691ae9d470bf8ab9c79fbc6a98c90bf9e9e5923', 'hex');
+  const priv = crypto.createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), seed]), format: 'der', type: 'pkcs8' });
+  const pem = path.join(dir, 'dash.pem');
+  fs.writeFileSync(pem, priv.export({ format: 'pem', type: 'pkcs8' }));
+  const dash = crypto.createPublicKey(priv).export({ format: 'jwk' }).x;
+  assert.equal(dash, '--uSalG6VVQ7o8-o_M3Dhvpics2vQGWLJ6GLJL8vtoc');
+  fs.writeFileSync(path.join(dir, 'a.json'), JSON.stringify(A.seal({ ...proven.doc, signer: undefined, digest: undefined, signature: undefined }, A.fileSigner(pem))));
+  const v = gate(dir, ['verify', 'a.json', '--trust', dash]);
+  assert.deepEqual([v.status, /VALID, PROVEN/.test(v.stdout)], [0, true], v.stderr);
+  assert.match(gate(dir, ['verify', 'a.json', '--trust', '--json']).stderr, /--trust needs a value/, 'an option name is still not a value');
+});
+
 test('external signer: --sign-cmd signs, and a signer whose signature does not verify writes nothing', () => {
   const d = repo();
   const keys = tmp('bloom-gate-signer-');
