@@ -18,8 +18,11 @@ gate audit --base main                      # past commits on this branch, read,
    is `--target <ref>`, or a hash of the working tree. Nothing is fetched: every git call sets
    `GIT_NO_LAZY_FETCH`, and a ref git does not have is an error.
 2. **The harness goes back.** Base files that are tests, runner configs (`RUNNER_EDITABLE`'s list),
-   snapshots, files the proof command names, sealed paths of the lock and the standing rules, and
-   `--protect` paths are put back into a clean tree of the target. For `package.json` only the test
+   snapshots, files the proof command names, sealed paths of the lock and the standing rules, the
+   built-in forbidden paths (`.claude/`, `.mcp.json`, `.cursor/`, `.vscode/mcp.json`,
+   `bloom.policy.json`), and `--protect` paths are put back into a clean tree of the target, and a
+   change to any of them is a finding, so a change that also grants the agent a new MCP server or
+   loosens its policy cannot come out PROVEN unseen. For `package.json` only the test
    settings go back (`scripts`, `jest`, `mocha`, `ava`, `c8`, `nyc`, `vitest`), so a dependency bump
    still takes effect. A weakened test is never the one that runs. A test a human reviewed and changed
    on purpose (a new expected value) runs from the target only when named with `--keep <path>`; the
@@ -97,6 +100,34 @@ ref's tree. Exit 0 only for an intact, trusted, PROVEN attestation.
 **`gate audit`** reads commits (`--range a..b`, `--base <ref>` for `<ref>..HEAD`, or the last 50) each
 against its first parent, reports the findings, and matches any stored attestation to the commit's
 tree. It runs nothing and prints commit ids, codes, paths and counts, never a line of source.
+
+## In CI, with bloom-boundary
+
+`gate attest` judges what a change does to the code and its tests. bloom-boundary
+([bloom-boundary-kit](https://github.com/astyboyy-ship-it/bloom-boundary-kit), branch `feat/posture-gate`,
+Node 22.18+) judges what a workspace lets an agent do: its MCP servers, tools and controls. Run together, a
+change can neither weaken the tests nor quietly widen the agent's tools. One Ed25519 key signs both: Gate
+signs under `BLOOM-GATE-ATTESTATION-v1` and bloom-boundary under `BLOOM-BOUNDARY-PROOF-v1`, so a signature
+from one can never pass as the other, and each verifier refuses the other's file.
+
+```sh
+# once: make the key, keep the PEM as a CI secret, pin the public key it prints
+node bloom-boundary-kit/bin/boundary.mjs keygen --out ci.pem
+
+# each run, in a checkout with the base fetched (attest never fetches: fetch-depth 0)
+G="node bloom-gate/bin/gate.js"; B="node bloom-boundary-kit/bin/boundary.mjs"
+$B diff --baseline last-accepted/boundary-proof.json --trust "$PUB"   # exit 1: the tool boundary drifted
+$G attest --base origin/main --target HEAD --key "$KEY" --out gate-attestation.json   # exit 1: UNPROVEN
+$B packet --key "$KEY" --out bloom-security-packet   # the signed proof the next run compares with
+
+# anyone, offline
+$G verify gate-attestation.json --trust "$PUB" --for HEAD
+$B verify bloom-security-packet/boundary-proof.json --trust "$PUB"
+```
+
+A change that adds a server to `.mcp.json` fails both: bloom-boundary blocks it as `DRIFT_ADDED` until
+`bloom.policy.json` approves it, and attest reports `HARNESS_CHANGED .mcp.json` and runs the base copy.
+Keep the PEM outside the folders you hand over (`packet` refuses a `--key` inside `--out`).
 
 ## Limits
 

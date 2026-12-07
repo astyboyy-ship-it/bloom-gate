@@ -11,7 +11,7 @@ const C = require('./clean');
 const A = require('./attest');
 const { FINDINGS, analyze, isProtectedName, summary, coverage } = require('./integrity');
 const { proofFiles } = require('./spec');
-const { initState, classify } = require('./decide');
+const { initState, classify, BUILT_IN_FORBIDDEN } = require('./decide');
 const { effective } = require('./rules');
 const { snapshot, findRepo } = require('./snapshot');
 const ledger = require('./ledger');
@@ -28,8 +28,8 @@ const short = (id) => String(id).slice(0, 10);
 const say = (lines) => process.stdout.write(`${lines.join('\n')}\n`);
 
 // Which base files count as the harness: tests, runner configs, snapshots, files the proof command
-// names (package.json's scripts for npm, yarn and pnpm), sealed paths of the lock and the standing
-// rules, and --protect paths.
+// names (package.json's scripts for npm, yarn and pnpm), sealed and forbidden paths (built in: hook
+// settings and the MCP and policy files), the standing rules' seals, and --protect paths.
 function protector(r, B, prove, lock, rules, extra) {
   const pkg = B.get('package.json');
   let scripts = {};
@@ -40,9 +40,9 @@ function protector(r, B, prove, lock, rules, extra) {
   }
   const proof = new Set(proofFiles(prove, [...B.keys()], scripts));
   const base = lock || initState({ objective: '', root: r.root, scope: ['*'], sealed: [], forbidden: [], prove, prove_hint: '', base_tree: 'none' });
-  const s = effective(base, rules);
+  const s = effective({ ...base, forbidden: [...new Set([...BUILT_IN_FORBIDDEN, ...base.forbidden])] }, rules); // older locks too
   const under = (p, x) => p === x || p.startsWith(x.endsWith('/') ? x : `${x}/`);
-  return (p) => isProtectedName(p) || proof.has(p) || classify(s, p) === 'SEALED' || extra.some((x) => under(p, x));
+  return (p) => isProtectedName(p) || proof.has(p) || ['SEALED', 'FORBIDDEN'].includes(classify(s, p)) || extra.some((x) => under(p, x));
 }
 
 async function runIn(r, tree, o) {

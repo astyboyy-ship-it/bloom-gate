@@ -6,6 +6,12 @@ first few; this is the full list. The known bypasses, each kept as a `todo` test
 - **Claude Code only.** Payload shapes were captured from Claude Code 2.1.334.
 - **A Stop hook that times out lets the stop through** (observed on 2.1.334: a 5 s hook with
   `timeout: 1`). `gate hooks` sets a 60 s Stop timeout; a repo too large to snapshot in that time fails open.
+  PreToolUse is the opposite: `gate hooks` sets `"onFailure": "block"` on it, and on 2.1.334 a PreToolUse hook
+  that crashed (exit 1) or timed out then blocked the call instead of letting it run. Stop does not get it: a
+  Stop hook that failed closed could keep a session from ending, and that was not tested.
+- **The forbidden list is set when a lock is taken.** The MCP and policy files (`.mcp.json`, `.cursor/`,
+  `.vscode/mcp.json`, `bloom.policy.json`) are built in for new locks; a lock taken before keeps its own list
+  until `gate unlock` and `gate init`. `gate attest` checks them whatever the lock says.
 - **PROVEN means the proof exited 0 on the stopped tree, not that the proof is good.** A test that
   special-cases its input passes, and a change no test exercises is PROVEN as long as the proof passes.
 - **A lock lasts until `gate unlock`, across tasks and sessions.** A later task is judged by the same

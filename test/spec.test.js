@@ -23,6 +23,10 @@ test('a lock that seals its tests and names nothing editable has no risks', () =
     ['sealed', 'test/', 'lock', 1],
     ['forbidden', '.claude/', 'built in', 0],
     ['forbidden', '.git/', 'built in', null],
+    ['forbidden', '.mcp.json', 'built in', 0],
+    ['forbidden', '.cursor/', 'built in', 0],
+    ['forbidden', '.vscode/mcp.json', 'built in', 0],
+    ['forbidden', 'bloom.policy.json', 'built in', 0],
   ]);
   assert.match(S.render(S.spec(draft(), [], FILES, { mode: 'draft' })), /^Bloom Gate spec \(draft: nothing is locked yet\)\n/);
   assert.match(S.render(sp), /^risks {7}none found$/m);

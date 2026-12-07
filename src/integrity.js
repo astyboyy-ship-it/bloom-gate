@@ -15,7 +15,7 @@ const FINDINGS = {
   TOLERANCE_LOOSENED: 'a base test file loosened a tolerance: closeTo digits, places, rel, abs, delta',
   MOCK_ADDED: 'a base test file gained a module mock, stub or patch',
   SNAPSHOT_CHANGED: 'a stored snapshot the base tests compare against changed',
-  HARNESS_CHANGED: "a runner config, proof script, sealed file or package.json's test settings changed",
+  HARNESS_CHANGED: "a runner config, proof script, sealed or forbidden file (.mcp.json, .claude/) or package.json's test settings changed",
   SUPPRESSION_ADDED: 'a file gained a type, lint or coverage suppression: @ts-ignore, eslint-disable, noqa',
   EXCEPTION_SWALLOWED: 'a file gained an empty catch, a catch that returns nothing, or except: pass',
   CHECKS_RELAXED: 'a type-checker config turned strictness flags off',

@@ -27,6 +27,9 @@ function quote(p, platform) {
   return `'${String(p).replace(/'/g, "'\\''")}'`;
 }
 
+// PreToolUse fails closed: with onFailure "block", a hook that crashes or times out blocks the tool call
+// instead of letting it run (observed on Claude Code 2.1.334). Stop keeps failing open: a Stop hook that
+// failed closed could keep a session from ending, and its timeout is documented in docs/limits.md.
 function settings(nodePath, gatePath, platform, stopTimeout = 60) {
   const command = `${quote(nodePath, platform)} ${quote(gatePath, platform)} hook`;
   const hook = (extra) => ({ hooks: [{ type: 'command', command, ...extra }] });
@@ -35,7 +38,7 @@ function settings(nodePath, gatePath, platform, stopTimeout = 60) {
     hooks: {
       SessionStart: [hook()],
       UserPromptSubmit: [hook()],
-      PreToolUse: [{ matcher: MATCHER, ...hook() }],
+      PreToolUse: [{ matcher: MATCHER, ...hook({ onFailure: 'block' }) }],
       Stop: [hook({ timeout: stopTimeout })],
     },
   };

@@ -9,6 +9,8 @@
 // { error, error_blocks } instead. Hook exits are 0 or 2; GateProve returns 0 or 1.
 
 const V = 2;
+// Forbidden in every lock: hook settings, git and gate state, and the files that grant an agent MCP servers or policy.
+const BUILT_IN_FORBIDDEN = ['.claude/', '.git/', '.mcp.json', '.cursor/', '.vscode/mcp.json', 'bloom.policy.json'];
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
 // Commands whose path arguments are all written (or deleted).
@@ -178,7 +180,7 @@ function initState(o) {
     ci: o.ci !== undefined ? !!o.ci : /^[a-zA-Z]:/.test(o.root),
     scope: o.scope && o.scope.length ? o.scope : ['*'],
     sealed: o.sealed || [],
-    forbidden: [...new Set(['.claude/', '.git/', ...(o.forbidden || [])])],
+    forbidden: [...new Set([...BUILT_IN_FORBIDDEN, ...(o.forbidden || [])])],
     prove: o.prove || 'node --test',
     prove_hint: o.prove_hint || 'gate prove',
     base_tree: o.base_tree,
@@ -344,4 +346,4 @@ function decide(state, event, tree) {
 }
 
 const REASON_CODES = 'NO_PROOF STALE_PROOF PROOF_FAILED TREE_MOVED UNEXPLAINED_PASS SEALED FORBIDDEN OUT_OF_SCOPE OUTSIDE_ROOT BLIND ALIAS GATE_TAMPER GATE_ERROR'.split(' ');
-module.exports = { decide, initState, validateState, evaluate, toRel, classify, normRoot, tokenize, REASON_CODES };
+module.exports = { decide, initState, validateState, evaluate, toRel, classify, normRoot, tokenize, REASON_CODES, BUILT_IN_FORBIDDEN };

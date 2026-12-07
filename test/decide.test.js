@@ -252,6 +252,15 @@ test('PreToolUse: out of scope, forbidden, outside root, .. escape', () => {
   assert.equal(code(s, withPath(`${ROOT}\\test`)), 'SEALED');
 });
 
+test('the MCP server and policy files are forbidden in every new lock, even with the whole repo in scope', () => {
+  const s = lock({ scope: ['*'], sealed: [] });
+  for (const f of ['.mcp.json', '.cursor\\mcp.json', '.vscode\\mcp.json', 'bloom.policy.json', '.claude\\settings.local.json'])
+    assert.equal(code(s, withPath(`${ROOT}\\${f}`)), 'FORBIDDEN', f);
+  assert.equal(code(s, withPath(`${ROOT}\\.vscode\\settings.json`)), null, 'other editor settings stay editable');
+  const r = decide({ ...proved('T1', 0), scope: ['*'] }, STOP, tree('T1', ['.mcp.json', '.cursor/mcp.json', 'src/math.js']));
+  assert.deepEqual([r.exit, [...new Set(r.record.codes)]], [2, ['FORBIDDEN']]);
+});
+
 test('PreToolUse: Windows aliases (8.3 names, trailing dots, data streams) are blocked', () => {
   const s = lock({ scope: ['*'], sealed: ['package.json'] });
   for (const p of ['GIT~1\\gate\\lock.json', 'PACKAG~1.JSO', 'package.json.', 'package.json::$DATA', 'src\\a.js ']) {

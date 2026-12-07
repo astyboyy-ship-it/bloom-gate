@@ -11,7 +11,7 @@ test that pins it; `test/docs.test.js` fails if a code is missing here or in the
 | `TREE_MOVED` | the proof run itself changed files; gitignore them | GateProve: a proof that changes the tree is TREE_MOVED, and Stop says so (not PROOF_FAILED) |
 | `UNEXPLAINED_PASS` | the proof passes but no tracked file changed since a failing lock | a fix made only in a gitignored file is UNEXPLAINED_PASS, not PROVEN |
 | `SEALED` | a sealed path was edited or written | PreToolUse: sealed test file -> exit 2 with tripwire text |
-| `FORBIDDEN` | `.claude/`, `.git/` or a `--forbid` path was touched | Stop: forbidden and out-of-scope changes block |
+| `FORBIDDEN` | a built-in forbidden path (`.claude/`, `.git/`, `.mcp.json`, `.cursor/`, `.vscode/mcp.json`, `bloom.policy.json`) or a `--forbid` path was touched | Stop: forbidden and out-of-scope changes block |
 | `OUT_OF_SCOPE` | a change outside `--scope` | Stop: forbidden and out-of-scope changes block |
 | `OUTSIDE_ROOT` | an Edit tool aimed outside the repo | PreToolUse: out of scope, forbidden, outside root, .. escape |
 | `BLIND` | git cannot hash a path (an empty nested repo) | an empty nested repository is reported as BLIND, not a crash, whatever language git speaks |

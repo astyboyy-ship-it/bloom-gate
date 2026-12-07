@@ -93,6 +93,23 @@ test('docs/attest.md lists exactly the attestation codes, each with a real test;
   assert.deepEqual(requires, ['./spec'], 'integrity.js reads no fs, clock or env');
 });
 
+test('the built-in forbidden paths match in decide.js, the spec, the README and the docs; only PreToolUse fails closed', () => {
+  const { BUILT_IN_FORBIDDEN } = require('../src/decide');
+  const { BUILT_IN } = require('../src/spec');
+  const H = require('../src/hooks');
+  assert.deepEqual(Object.keys(BUILT_IN), BUILT_IN_FORBIDDEN, 'every built-in path has its reason in the spec');
+  const flat = (s) => s.replace(/\s+/g, ' ');
+  for (const p of BUILT_IN_FORBIDDEN) {
+    assert.ok(README.includes(`\`${p}\``), `README does not name ${p}`);
+    assert.ok(read('docs/reasons.md').includes(`\`${p}\``), `docs/reasons.md does not name ${p}`);
+    if (p !== '.git/') assert.ok(read('docs/attest.md').includes(`\`${p}\``), `docs/attest.md does not name ${p}`);
+  }
+  const b = H.settings('/usr/bin/node', '/opt/bloom-gate/bin/gate.js', 'linux');
+  assert.deepEqual(H.EVENTS.filter((ev) => b.hooks[ev][0].hooks[0].onFailure === 'block'), ['PreToolUse']);
+  assert.match(flat(README), /PreToolUse fails closed: `gate hooks` sets `"onFailure": "block"`/);
+  assert.match(flat(read('docs/limits.md')), /Stop does not get it/);
+});
+
 test('docs/signal.md states the checks and the verdict rule exactly as src/signal.js runs them', () => {
   const doc = read('docs/signal.md');
   assert.deepEqual(rows(doc).map((r) => [r[0].replace(/`/g, ''), r[1]]), Object.entries(SIGNAL.CHECKS));

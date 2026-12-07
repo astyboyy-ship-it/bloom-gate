@@ -36,8 +36,9 @@ verdict:     PROVEN
 It catches an agent that **overclaims**:
 
 - stopping without a proof, on a failing proof, or on a tree that changed after the proof;
-- editing sealed files (your tests) or forbidden ones (`.claude/`, `.git/`), with the Edit tools (a link
-  or short name is resolved to the real file first) or common shell writes;
+- editing sealed files (your tests) or forbidden ones (`.claude/`, `.git/`, and the files that grant it
+  tools or policy: `.mcp.json`, `.cursor/`, `.vscode/mcp.json`, `bloom.policy.json`), with the Edit tools
+  (a link or short name is resolved to the real file first) or common shell writes;
 - changing files outside the declared scope;
 - "fixing" the failure only in a gitignored file or the environment (`UNEXPLAINED_PASS`);
 - setting its own lock (refused even before the first one exists), replacing or removing one, or running
@@ -177,7 +178,8 @@ The full list is in [docs/limits.md](docs/limits.md). The ones to know first:
   the change, and a lock taken green proves no fix at all.
 - **A lock lasts until `gate unlock`**, across tasks; each PROVEN names the objective it proves.
 - **Gitignored files and the proof's environment are invisible** to the tree hash.
-- **A Stop hook that times out lets the stop through**; `gate hooks` sets a 60 s Stop timeout.
+- **A Stop hook that times out lets the stop through**; `gate hooks` sets a 60 s Stop timeout. PreToolUse
+  fails closed: `gate hooks` sets `"onFailure": "block"` there, so a crashed or slow check blocks the call.
 - **The human/agent line is one environment variable** (`CLAUDECODE`), guarded by a tripwire.
 - **Claude Code only**, and Linux and macOS are tested in CI only; live runs were on Windows.
 

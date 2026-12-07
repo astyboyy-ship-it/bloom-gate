@@ -63,6 +63,15 @@ test('merge: running it twice changes nothing, and an older install or wildcard 
   assert.equal(JSON.stringify(out).includes('old/bin'), false);
 });
 
+test('PreToolUse fails closed (onFailure block); Stop keeps its timeout and fails open; a re-merge upgrades an old block', () => {
+  const b = block();
+  assert.deepEqual(b.hooks.PreToolUse, [{ matcher: H.MATCHER, hooks: [{ type: 'command', command: ours(b), onFailure: 'block' }] }]);
+  assert.deepEqual(b.hooks.Stop, [{ hooks: [{ type: 'command', command: ours(b), timeout: 60 }] }]);
+  for (const ev of ['SessionStart', 'UserPromptSubmit', 'Stop']) assert.equal(b.hooks[ev][0].hooks[0].onFailure, undefined, ev);
+  const before = { hooks: { PreToolUse: [{ matcher: H.MATCHER, hooks: [{ type: 'command', command: ours(b) }] }] } };
+  assert.equal(H.merge(before, b).hooks.PreToolUse[0].hooks[0].onFailure, 'block');
+});
+
 test('unmergeable, wired and has: settings shapes the merge refuses or recognises', () => {
   for (const bad of [null, [], 'x', { permissions: [] }, { permissions: { allow: 'x' } }, { hooks: [] }, { hooks: { Stop: {} } }, { hooks: { Stop: ['x'] } }, { hooks: { Stop: [{}] } }])
     assert.equal(typeof H.unmergeable(bad), 'string', JSON.stringify(bad));

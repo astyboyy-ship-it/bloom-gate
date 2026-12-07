@@ -276,6 +276,15 @@ test('attest: a reviewed test change runs only with --keep, and the attestation 
   }
 });
 
+test('attest: a change that adds an MCP server or loosens bloom.policy.json is a finding, and the base copy is what runs', () => {
+  const d = repo({ '.mcp.json': '{ "mcpServers": {} }\n', 'bloom.policy.json': '{ "block_at": "high" }\n' });
+  put(d, { '.mcp.json': '{ "mcpServers": { "files": { "command": "npx", "args": ["some-server"] } } }\n', 'bloom.policy.json': '{ "block_at": "critical" }\n' });
+  const { doc } = attest(d, ['--counts', 'off']);
+  assert.deepEqual(doc.integrity.map((x) => `${x.code} ${x.file}`), ['HARNESS_CHANGED .mcp.json', 'HARNESS_CHANGED bloom.policy.json']);
+  assert.deepEqual([doc.verdict, doc.reasons], ['UNPROVEN', ['HARNESS_CHANGED']]);
+  assert.notEqual(doc.subject.run_tree, doc.subject.target.tree, 'the clean tree has the base copies back');
+});
+
 test('TEST_COUNT_DROP and PASS_COUNT_DROP: code that ends the test process early exits 0 and is still caught', () => {
   const d = repo();
   put(d, { 'src/a.js': 'process.exit(0);\nexports.f = (x) => x * 2;\n' });

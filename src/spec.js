@@ -48,7 +48,14 @@ const EFFECT = {
   denied: 'blocked before it runs (DENIED); nothing checks it at stop',
   told: 'told to the agent at SessionStart; not checked',
 };
-const BUILT_IN = { '.claude/': "the agent's settings, where the hooks that run the gate live", '.git/': "git's data and the gate's own state" };
+const BUILT_IN = {
+  '.claude/': "the agent's settings, where the hooks that run the gate live",
+  '.git/': "git's data and the gate's own state",
+  '.mcp.json': 'the MCP servers Claude Code gives the agent: a new one is a new tool',
+  '.cursor/': "Cursor's settings and MCP servers",
+  '.vscode/mcp.json': "VS Code's MCP servers",
+  'bloom.policy.json': 'the tool policy bloom-boundary enforces',
+};
 const CODE = { scope: null, sealed: 'SEALED', forbidden: 'FORBIDDEN' };
 const KIND = { seal: 'sealed', forbid: 'forbidden', deny: 'denied', say: 'told' };
 
@@ -180,4 +187,4 @@ function render(sp) {
 }
 
 module.exports = { RISKS, NOT_CHECKED, TEST_NAME, RUNNER_FILE, testLike, pathProblem };
-Object.assign(module.exports, { proofFiles, spec, render, riskLine });
+Object.assign(module.exports, { BUILT_IN, proofFiles, spec, render, riskLine });
