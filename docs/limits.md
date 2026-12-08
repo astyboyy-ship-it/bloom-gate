@@ -43,5 +43,8 @@ first few; this is the full list. The known bypasses, each kept as a `todo` test
 - **`gate attest` is as trustworthy as where it runs and who signs.** Its findings read text, not a
   parse tree; its runs are controlled, not sandboxed; a local key is not an identity. The full list
   is in [docs/attest.md](docs/attest.md).
+- **The implementation can detect the test runner.** `f = () => process.env.NODE_TEST_CONTEXT ? 2 : 1`
+  passes the base tests in the clean tree, so `attest` says `PROVEN` and `audit` finds nothing. Attest
+  proves the base tests pass, not that the code is right.
 - **Linux and macOS are tested in CI only**: the tests and the demo pass on the `ubuntu`, `macos` and
   `windows` runners with Node 20, 22 and 24. The costs and live runs were measured on Windows.
