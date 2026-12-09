@@ -107,7 +107,7 @@ tree. It runs nothing and prints commit ids, codes, paths and counts, never a li
 ## In CI, with bloom-boundary
 
 `gate attest` judges what a change does to the code and its tests. bloom-boundary
-([bloom-boundary-kit](https://github.com/astyboyy-ship-it/bloom-boundary-kit), Node 22.18+) judges what a
+([bloom-boundary](https://github.com/astyboyy-ship-it/bloom-boundary), Node 22.18+) judges what a
 workspace lets an agent do: its MCP servers, tools and controls. Run together, a
 change can neither weaken the tests nor quietly widen the agent's tools. One Ed25519 key signs both: Gate
 signs under `BLOOM-GATE-ATTESTATION-v1` and bloom-boundary under `BLOOM-BOUNDARY-PROOF-v1`, so a signature
@@ -115,10 +115,10 @@ from one can never pass as the other, and each verifier refuses the other's file
 
 ```sh
 # once: make the key, keep the PEM as a CI secret, pin the public key it prints
-node bloom-boundary-kit/bin/boundary.mjs keygen --out ci.pem
+node bloom-boundary/bin/boundary.mjs keygen --out ci.pem
 
 # each run, in a checkout with the base fetched (attest never fetches: fetch-depth 0)
-G="node bloom-gate/bin/gate.js"; B="node bloom-boundary-kit/bin/boundary.mjs"
+G="node bloom-gate/bin/gate.js"; B="node bloom-boundary/bin/boundary.mjs"
 $B diff --baseline last-accepted/boundary-proof.json --trust "$PUB"   # exit 1: the tool boundary drifted
 $G attest --base origin/main --target HEAD --key "$KEY" --out gate-attestation.json   # exit 1: UNPROVEN
 $B packet --key "$KEY" --out bloom-security-packet   # the signed proof the next run compares with
@@ -166,7 +166,7 @@ any other statement. It says nothing about what other systems read.
 The boundary proof shows that the counterparty's declared tools were locked and still matched when the re-check
 ran. It does not show what was called between the lock and the re-check: that is a runtime's per-call record.
 The whole chain runs end to end in Bloom Scout Match's demos; the clone commands are in its
-[TESTING.md](https://github.com/astyboyy-ship-it/bloom-scout/blob/feat/black-box-chain/TESTING.md).
+[TESTING.md](https://github.com/astyboyy-ship-it/bloom-scout/blob/main/TESTING.md).
 
 ## Limits
 

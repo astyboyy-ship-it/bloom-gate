@@ -12,7 +12,7 @@ const A = require('../src/attest');
 const CH = require('../src/chain');
 
 const GATE = path.join(__dirname, '..', 'bin', 'gate.js');
-const KIT = process.env.BLOOM_BOUNDARY_DIR ? path.resolve(process.env.BLOOM_BOUNDARY_DIR) : path.join(__dirname, '..', '..', 'bloom-boundary-kit');
+const KIT = process.env.BLOOM_BOUNDARY_DIR ? path.resolve(process.env.BLOOM_BOUNDARY_DIR) : (['bloom-boundary', 'bloom-boundary-kit'].map((n) => path.join(__dirname, '..', '..', n)).find((d) => fs.existsSync(d)) ?? path.join(__dirname, '..', '..', 'bloom-boundary'));
 
 function env(extra = {}) {
   const e = { ...process.env };
@@ -47,7 +47,7 @@ function intent(over = {}) {
 // The parts of a bloom-boundary proof Gate reads, signed as bloom-boundary signs: Ed25519 under its own domain.
 function boundary(key, { intentHash, result = 'PASS', baseline = 'c'.repeat(64) } = {}) {
   const body = {
-    schema: 'bloom-boundary-proof/1', tool: { name: 'bloom-boundary-kit', version: '0.1.0' }, issued_at: '2026-12-09T12:00:00.000Z',
+    schema: 'bloom-boundary-proof/1', tool: { name: 'bloom-boundary', version: '0.1.0' }, issued_at: '2026-12-09T12:00:00.000Z',
     drift: baseline ? { baseline_digest: baseline, baseline_issued_at: '2026-12-09T11:00:00.000Z', changes: [], digest: sha256('[]') } : null,
     ...(intentHash ? { intent: { hash: intentHash } } : {}),
     gate: { result, threshold: 'critical', drift_threshold: baseline ? 'high' : null, blocking: result === 'PASS' ? [] : ['DRIFT_ADDED intent:qwen-midprice.sellers.example/tool:transfer_funds'] },
@@ -208,7 +208,7 @@ test('black box: no prompt, transcript or model output is an input; the inspecti
 
 // The kit's main has no --intent: skip there, as when it is absent, rather than fail on a missing flag.
 const kitReady = fs.existsSync(path.join(KIT, 'bin', 'boundary.mjs')) && fs.existsSync(path.join(KIT, 'src', 'posture', 'intent.ts')) && Number(process.versions.node.split('.')[0]) * 100 + Number(process.versions.node.split('.')[1]) >= 2218;
-test('conformance: a lock and a re-check made by the real bloom-boundary CLI are read the same way by Gate', { skip: kitReady ? false : 'needs bloom-boundary-kit with packet --intent beside bloom-gate (or BLOOM_BOUNDARY_DIR) and Node 22.18+' }, () => {
+test('conformance: a lock and a re-check made by the real bloom-boundary CLI are read the same way by Gate', { skip: kitReady ? false : 'needs bloom-boundary with packet --intent beside bloom-gate (or BLOOM_BOUNDARY_DIR) and Node 22.18+' }, () => {
   const home = tmp('bloom-gate-kit-');
   const ws = path.join(home, 'ws');
   fs.mkdirSync(ws);
