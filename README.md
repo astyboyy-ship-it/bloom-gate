@@ -110,7 +110,9 @@ compares test counts with a run of the base: an implementation that ends the tes
 0 and is still caught. It reads the diff for removed or tautological assertions, skips, `.only`,
 looser tolerances, suppressions and empty catches. It signs a `gate-attestation.json` that
 `gate verify <file> --trust <key>` checks offline. `gate audit` reads past commits the same way.
-Codes, schema, signers and limits: [docs/attest.md](docs/attest.md).
+`--black-box` chains three hashes into it: the qualified counterparty's intent, the bloom-boundary proof
+locked to it, and the final tree. No input is a prompt, a transcript or model output, and `gate verify --worktree`
+says `STALE_PROOF` once a file changes. Codes, schema, signers and limits: [docs/attest.md](docs/attest.md).
 
 ## Spec: what PROVEN will mean, before you lock
 

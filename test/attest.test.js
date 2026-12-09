@@ -419,7 +419,7 @@ test('audit: past commits are read for findings without running anything or prin
 });
 
 test('zero network: the attest modules use no network module, and every git call they make sets GIT_NO_LAZY_FETCH', () => {
-  for (const f of ['src/integrity.js', 'src/clean.js', 'src/attest.js', 'src/attestcmd.js']) {
+  for (const f of ['src/integrity.js', 'src/clean.js', 'src/attest.js', 'src/attestcmd.js', 'src/chain.js']) {
     const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
     assert.doesNotMatch(src, /require\('node:(net|http|https|http2|dns|tls|dgram)'\)|\bfetch\(/, f);
   }

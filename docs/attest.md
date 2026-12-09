@@ -67,6 +67,9 @@ gate audit --base main                      # past commits on this branch, read,
 | `SKIP_COUNT_RISE` | the clean run reported more skipped or todo tests than the base run | SKIP_COUNT_RISE, OUTPUT_CONTRADICTS_EXIT and COVERAGE_DROP come from the recorded runs |
 | `OUTPUT_CONTRADICTS_EXIT` | the clean run exited 0 but its summary reports failures | SKIP_COUNT_RISE, OUTPUT_CONTRADICTS_EXIT and COVERAGE_DROP come from the recorded runs |
 | `COVERAGE_DROP` | both runs printed a coverage total and the clean run is lower | SKIP_COUNT_RISE, OUTPUT_CONTRADICTS_EXIT and COVERAGE_DROP come from the recorded runs |
+| `BOUNDARY_BLOCKED` | `--black-box`: the chained bloom-boundary proof recorded BLOCKED | BOUNDARY_BLOCKED: an unpinned tool the boundary re-check caught (DRIFT_ADDED) makes the attestation UNPROVEN, whatever the tests say |
+| `BOUNDARY_NOT_RECHECKED` | `--black-box`: the chained proof is a lock never re-checked against the counterparty after the work | BOUNDARY_NOT_RECHECKED and INTENT_MISMATCH come from the recorded chain: a lock never re-checked, or locked to another intent |
+| `INTENT_MISMATCH` | `--black-box`: the boundary is locked to another intent than the one given | BOUNDARY_NOT_RECHECKED and INTENT_MISMATCH come from the recorded chain: a lock never re-checked, or locked to another intent |
 
 Only the first twelve (the findings) can be accepted. Coverage is compared only when the proof command
 prints a total (for example `node --test --experimental-test-coverage`).
@@ -128,6 +131,40 @@ $B verify bloom-security-packet/boundary-proof.json --trust "$PUB"
 A change that adds a server to `.mcp.json` fails both: bloom-boundary blocks it as `DRIFT_ADDED` until
 `bloom.policy.json` approves it, and attest reports `HARNESS_CHANGED .mcp.json` and runs the base copy.
 Keep the PEM outside the folders you hand over (`packet` refuses a `--key` inside `--out`).
+
+## Black box: intent, boundary and final tree in one receipt
+
+`--black-box` also binds who the work was done with and inside what, without reading anything the agent
+thought or said. It needs the qualified counterparty's intent (`--intent`, a `bloom-agent-intent/1` record from
+[Bloom Scout Match](https://github.com/astyboyy-ship-it/bloom-scout)), a bloom-boundary proof locked to it
+(`--boundary`, from `bloom-boundary packet --intent`) and that proof's signer (`--boundary-trust`). Before anything
+runs, Gate recomputes the intent's hash and checks the proof's digest, its Ed25519 signature under
+`BLOOM-BOUNDARY-PROOF-v1` and its signer; input that fails is refused and nothing is written.
+
+The attestation then carries `chain`: `intent_hash`; the proof's `digest`, `signer`, `gate`, the `intent_hash` it is
+locked to and the `baseline_digest` of the lock it was re-checked against; and `final_tree`, the attested target.
+PROVEN also needs the proof to say PASS (else `BOUNDARY_BLOCKED`), to be a re-check against a lock (else
+`BOUNDARY_NOT_RECHECKED`) and to be locked to the very intent given (else `INTENT_MISMATCH`).
+
+```sh
+gate attest --base main --black-box --intent qualified-intent.json --boundary recheck/boundary-proof.json \
+  --boundary-trust "$PUB" --key ci.pem --out gate-attestation.json
+gate verify gate-attestation.json --trust "$PUB" --intent qualified-intent.json \
+  --boundary recheck/boundary-proof.json --worktree   # offline but for --worktree
+```
+
+`gate verify` re-checks what it is given. `--intent` must hash to the chained intent, and `--boundary` must be
+the chained proof (`CHAIN_BROKEN` otherwise: a spoofed key or an altered constraint changes the intent's hash).
+`--worktree` must find the working tree still at the attested tree (`STALE_PROOF` otherwise: a file changed
+after the proof).
+
+`inspection` is fixed: `zero-thought-deterministic`, 0 reasoning tokens read, and the inputs the verdict comes
+from (git trees, proof exit codes, test counts, diff findings, the intent hash, the boundary proof). It states the
+rule this code follows, not a measurement: no input of attest or verify is a prompt, a transcript or model output.
+The only text read from a run is its test summary, and from the diff the changed files themselves. verify refuses
+any other statement. It says nothing about what other systems read.
+The boundary proof shows that the counterparty's declared tools were locked and still matched when the re-check
+ran. It does not show what was called between the lock and the re-check: that is a runtime's per-call record.
 
 ## Limits
 

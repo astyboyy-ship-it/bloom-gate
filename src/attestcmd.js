@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const C = require('./clean');
 const A = require('./attest');
+const CH = require('./chain');
 const { FINDINGS, analyze, isProtectedName, summary, coverage } = require('./integrity');
 const { proofFiles } = require('./spec');
 const { initState, classify, BUILT_IN_FORBIDDEN } = require('./decide');
@@ -18,7 +19,7 @@ const ledger = require('./ledger');
 const { GateError, flags, last, count } = require('./util');
 
 const VALUED = ['base', 'target', 'prove', 'setup', 'timeout', 'counts', 'accept', 'env', 'protect', 'out', 'key'];
-VALUED.push('keep', 'sign-cmd', 'signer-key', 'trust', 'for', 'range', 'max');
+VALUED.push('keep', 'sign-cmd', 'signer-key', 'trust', 'for', 'range', 'max', 'boundary', 'boundary-trust', 'intent');
 function parse(argv) {
   const f = flags(argv);
   for (const k of VALUED) if ((f[k] || []).includes(true)) throw new GateError(`--${k} needs a value`);
@@ -101,6 +102,7 @@ async function attest(argv, r, readLock) {
   const extra = (f.protect || []).map(norm);
   const kept = [...new Set((f.keep || []).map(norm))].sort(); // reviewed on purpose: the target's copy runs
   const signer = f['sign-cmd'] ? A.commandSigner(last(f, 'sign-cmd'), last(f, 'signer-key')) : f.key ? A.fileSigner(last(f, 'key')) : A.localSigner(r.gateDir);
+  const chain = f['black-box'] ? CH.lock(f) : null; // checked before anything runs (src/chain.js)
 
   const base = { ref: f.base ? baseRef : 'lock base tree', ...C.resolve(r, baseRef) };
   let target;
@@ -138,6 +140,7 @@ async function attest(argv, r, readLock) {
     env_sha256: env.digest,
     tool: { name: 'bloom-gate', version: require('../package.json').version, node: process.version, platform: process.platform },
     issued_at: new Date().toISOString(),
+    ...(chain && { chain: { ...chain, final_tree: target.tree }, inspection: A.INSPECTION }),
   };
   const doc = A.seal({ ...body, ...A.verdictOf(body) }, signer);
   const out = f.out ? path.resolve(last(f, 'out')) : path.join(r.gateDir, 'attestations', `gate-attestation-${target.tree.slice(0, 12)}.json`);
@@ -154,17 +157,12 @@ async function attest(argv, r, readLock) {
     `clean run:  ${runLine(targetRun)}`,
     `integrity:  ${integrity.length ? '' : 'nothing found'}`,
     ...integrity.map((x) => `  ${x.code}${accepted.includes(x.code) ? ' (accepted)' : ''} ${x.file}: ${x.detail}`),
+    ...CH.lines(doc),
     `signer:     ${signer.kind} ${signer.public_key}`,
     `verdict:    ${doc.verdict}${doc.reasons.length ? `: ${doc.reasons.join(', ')}` : ''}`,
     `written:    ${out}`,
   ]);
   return doc.verdict === 'PROVEN' ? 0 : 1;
-}
-
-function trusted(f) {
-  const keys = (f.trust || []).flatMap((v) => v.split(','));
-  for (const k of keys) if (!A.KEY.test(k)) throw new GateError(`--trust takes an Ed25519 public key (43 base64url characters), not "${k}"`);
-  return keys;
 }
 
 // Offline: needs no repository unless --for names a ref to bind the attestation to.
@@ -180,7 +178,8 @@ function verifyFile(file, argv) {
   try {
     repo = findRepo(process.cwd());
   } catch {}
-  const res = A.check(doc, { trust: trusted(f), local: repo ? A.localPublic(repo.gateDir) : null });
+  const res = A.check(doc, { trust: CH.trusted(f), local: repo ? A.localPublic(repo.gateDir) : null });
+  CH.recheck(doc, f, repo, res.problems); // --intent, --boundary (CHAIN_BROKEN) and --worktree (STALE_PROOF)
   if (f.for) {
     if (!repo) throw new GateError('--for needs a git repository');
     const want = C.resolve(repo, last(f, 'for')).tree;
@@ -194,6 +193,7 @@ function verifyFile(file, argv) {
     ...(sub ? [`subject:    base ${short(sub.base.tree)} -> target ${short(sub.target.tree)} (${sub.target.ref}); clean tree ${short(sub.run_tree)}`] : []),
     ...(ok ? [`signer:     ${doc.signer.kind} ${doc.signer.public_key}`] : []),
     ...(ok ? [`recorded:   ${doc.verdict}${doc.reasons.length ? `: ${doc.reasons.join(', ')}` : ''}`] : []),
+    ...(ok ? CH.lines(doc) : []),
     ...res.notes.map((n) => `note:       ${n}`),
     `result:     ${ok ? (doc.verdict === 'PROVEN' ? 'VALID, PROVEN' : 'VALID, UNPROVEN') : 'INVALID'}`,
     ...res.problems.map((p) => `  - ${p}`),
@@ -220,7 +220,7 @@ function audit(argv, r, readLock) {
       docs.set(d.subject.target.tree, [...(docs.get(d.subject.target.tree) || []), d]);
     } catch {} // unreadable: not an attestation of anything
   }
-  const opts = { trust: trusted(f), local: A.localPublic(r.gateDir) };
+  const opts = { trust: CH.trusted(f), local: A.localPublic(r.gateDir) };
   const rows = res.stdout.split('\n').filter(Boolean).map((c) => {
     const tree = C.resolve(r, c).tree;
     const parent = C.nofetch(r, ['rev-parse', '--verify', '--quiet', `${c}^`]);

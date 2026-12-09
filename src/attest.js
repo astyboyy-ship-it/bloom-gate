@@ -27,7 +27,17 @@ const RUN_CODES = {
   OUTPUT_CONTRADICTS_EXIT: 'the clean run exited 0 but its own summary reports failures',
   COVERAGE_DROP: 'both runs printed a coverage total and the clean run is lower',
 };
-const CODES = { ...FINDINGS, ...RUN_CODES };
+// Reasons from the chain of a black-box attestation (gate attest --black-box, src/chain.js).
+const CHAIN_CODES = {
+  BOUNDARY_BLOCKED: 'the bloom-boundary proof recorded BLOCKED: the tool boundary did not hold',
+  BOUNDARY_NOT_RECHECKED: 'the bloom-boundary proof is the lock alone, never re-checked against the counterparty after the work',
+  INTENT_MISMATCH: 'the boundary is locked to another intent than the qualified one',
+};
+const CODES = { ...FINDINGS, ...RUN_CODES, ...CHAIN_CODES };
+// What a black-box attestation states about how its verdict was reached: the rule this code follows, not a
+// measurement. verdictOf reads these inputs only, and none of them is a prompt, a transcript or model output (the
+// only text read from a run is its test summary), so the number of reasoning tokens read is 0 by construction.
+const INSPECTION = { mode: 'zero-thought-deterministic', reasoning_tokens_inspected: 0, inputs: ['git-trees', 'proof-exit-codes', 'test-counts', 'diff-findings', 'intent-hash', 'boundary-proof'] };
 
 const canonical = (v) => {
   if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
@@ -62,6 +72,12 @@ function verdictOf(d) {
     }
     if (tc && t.exit === 0 && tc.fail > 0) add('OUTPUT_CONTRADICTS_EXIT');
     if (t.coverage !== null && b && b.coverage !== null && t.coverage < b.coverage) add('COVERAGE_DROP');
+  }
+  if (d.chain) {
+    const bp = d.chain.boundary;
+    if (bp.gate !== 'PASS') add('BOUNDARY_BLOCKED');
+    if (!bp.baseline_digest) add('BOUNDARY_NOT_RECHECKED');
+    if (bp.intent_hash !== d.chain.intent_hash) add('INTENT_MISMATCH');
   }
   return { verdict: reasons.length ? 'UNPROVEN' : 'PROVEN', reasons };
 }
@@ -109,6 +125,13 @@ function shapeProblems(d) {
   need(['PROVEN', 'UNPROVEN'].includes(d.verdict) && Array.isArray(d.reasons) && d.reasons.every((c) => Object.hasOwn(CODES, c)), 'verdict or reasons');
   const sg = obj(d.signer) ? d.signer : {};
   need(['local', 'key-file', 'external'].includes(sg.kind) && KEY.test(sg.public_key) && typeof sg.label === 'string', 'signer');
+  if (d.chain !== undefined || d.inspection !== undefined) {
+    const c = obj(d.chain) ? d.chain : {};
+    const b = obj(c.boundary) ? c.boundary : {};
+    need(H64.test(c.intent_hash) && c.final_tree === (obj(s.target) ? s.target.tree : undefined), 'chain.intent_hash or chain.final_tree');
+    need(H64.test(b.digest) && KEY.test(b.signer) && ['PASS', 'BLOCKED'].includes(b.gate) && H64.test(b.intent_hash) && (b.baseline_digest === null || H64.test(b.baseline_digest)), 'chain.boundary');
+    need(canonical(d.inspection) === canonical(INSPECTION), 'inspection (a black-box attestation carries exactly the zero-thought-deterministic statement)');
+  }
   need(H64.test(d.digest) && SIG.test(d.signature), 'digest or signature');
   return p;
 }
@@ -200,4 +223,4 @@ function check(doc, o = {}) {
   return { problems, notes };
 }
 
-module.exports = { SCHEMA, DOMAIN, CODES, RUN_CODES, KEY, canonical, verdictOf, shapeProblems, seal, check, localSigner, localPublic, fileSigner, commandSigner };
+module.exports = { SCHEMA, DOMAIN, CODES, RUN_CODES, CHAIN_CODES, INSPECTION, KEY, canonical, verdictOf, shapeProblems, seal, check, localSigner, localPublic, fileSigner, commandSigner };
