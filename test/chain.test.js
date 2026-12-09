@@ -12,7 +12,7 @@ const A = require('../src/attest');
 const CH = require('../src/chain');
 
 const GATE = path.join(__dirname, '..', 'bin', 'gate.js');
-const KIT = path.join(__dirname, '..', '..', 'bloom-boundary-kit');
+const KIT = process.env.BLOOM_BOUNDARY_DIR ? path.resolve(process.env.BLOOM_BOUNDARY_DIR) : path.join(__dirname, '..', '..', 'bloom-boundary-kit');
 
 function env(extra = {}) {
   const e = { ...process.env };
@@ -206,8 +206,9 @@ test('black box: no prompt, transcript or model output is an input; the inspecti
   for (const f of ['src/chain.js', 'src/attest.js']) assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), /transcript_path|\.jsonl|messages\[|completion\(/, f);
 });
 
-const kitReady = fs.existsSync(path.join(KIT, 'bin', 'boundary.mjs')) && Number(process.versions.node.split('.')[0]) * 100 + Number(process.versions.node.split('.')[1]) >= 2218;
-test('conformance: a lock and a re-check made by the real bloom-boundary CLI are read the same way by Gate', { skip: kitReady ? false : 'needs bloom-boundary-kit beside bloom-gate and Node 22.18+' }, () => {
+// The kit's main has no --intent: skip there, as when it is absent, rather than fail on a missing flag.
+const kitReady = fs.existsSync(path.join(KIT, 'bin', 'boundary.mjs')) && fs.existsSync(path.join(KIT, 'src', 'posture', 'intent.ts')) && Number(process.versions.node.split('.')[0]) * 100 + Number(process.versions.node.split('.')[1]) >= 2218;
+test('conformance: a lock and a re-check made by the real bloom-boundary CLI are read the same way by Gate', { skip: kitReady ? false : 'needs bloom-boundary-kit with packet --intent beside bloom-gate (or BLOOM_BOUNDARY_DIR) and Node 22.18+' }, () => {
   const home = tmp('bloom-gate-kit-');
   const ws = path.join(home, 'ws');
   fs.mkdirSync(ws);

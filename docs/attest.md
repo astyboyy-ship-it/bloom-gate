@@ -165,6 +165,8 @@ The only text read from a run is its test summary, and from the diff the changed
 any other statement. It says nothing about what other systems read.
 The boundary proof shows that the counterparty's declared tools were locked and still matched when the re-check
 ran. It does not show what was called between the lock and the re-check: that is a runtime's per-call record.
+The whole chain runs end to end in Bloom Scout Match's demos; the clone commands are in its
+[TESTING.md](https://github.com/astyboyy-ship-it/bloom-scout/blob/feat/black-box-chain/TESTING.md).
 
 ## Limits
 
