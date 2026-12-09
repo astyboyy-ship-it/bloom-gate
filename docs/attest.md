@@ -158,7 +158,7 @@ the chained proof (`CHAIN_BROKEN` otherwise: a spoofed key or an altered constra
 `--worktree` must find the working tree still at the attested tree (`STALE_PROOF` otherwise: a file changed
 after the proof).
 
-`inspection` is fixed: `zero-thought-deterministic`, 0 reasoning tokens read, and the inputs the verdict comes
+`inspection` is fixed: `zero-thought-deterministic`, `reasoning_tokens_inspected: 0`, and the inputs the verdict comes
 from (git trees, proof exit codes, test counts, diff findings, the intent hash, the boundary proof). It states the
 rule this code follows, not a measurement: no input of attest or verify is a prompt, a transcript or model output.
 The only text read from a run is its test summary, and from the diff the changed files themselves. verify refuses

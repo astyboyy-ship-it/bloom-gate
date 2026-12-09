@@ -87,6 +87,12 @@ test("intent hash test vector: Gate's canonical JSON gives e2cd0d08…265a, as S
   assert.equal(CH.intentHash({ ...body, intentHash: 'e2cd0d08e82588211977d6dd3cbc0547cdd6616dd8c08cc977dccec1c612265a' }).problem, null);
 });
 
+test("idempotency-key parity vector: Gate's canonical JSON gives 91ddabeb…4636 for (bloom-witness/1, FIA2…, settlement, pay_001), as Scout Match and bloom-boundary do", () => {
+  const v = { ns: 'bloom-witness/1', issuer: 'FIA2XyB-Ftc2hEAu57kkCE1IAIJYVVto28CcTYhENqk', kind: 'settlement', ref: 'pay_001' };
+  assert.equal(A.canonical(v), '{"issuer":"FIA2XyB-Ftc2hEAu57kkCE1IAIJYVVto28CcTYhENqk","kind":"settlement","ns":"bloom-witness/1","ref":"pay_001"}');
+  assert.equal(sha256(A.canonical(v)), '91ddabebe9355e2467a03ec887354ac3bd187ded0cd0c6d58895b77cf7d74636');
+});
+
 let proven = null; // shared with the adversarial tests below
 
 test('black box: intent, boundary and final tree chain into one PROVEN attestation that verifies offline with its chain re-checked', () => {
@@ -98,7 +104,8 @@ test('black box: intent, boundary and final tree chain into one PROVEN attestati
   assert.deepEqual(doc.chain, { intent_hash: s.q.intentHash, boundary: { digest: b.digest, signer: s.op.pub, gate: 'PASS', intent_hash: s.q.intentHash, baseline_digest: 'c'.repeat(64) }, final_tree: doc.subject.target.tree });
   assert.deepEqual(doc.inspection, A.INSPECTION);
   assert.match(r.stdout, /chain: {6}intent [0-9a-f]{12} -> boundary [0-9a-f]{12} \(PASS, re-checked against lock c{12}\) -> final tree [0-9a-f]{10}/);
-  assert.match(r.stdout, /inspection: zero-thought-deterministic: 0 reasoning tokens read/);
+  assert.match(r.stdout, /inspection: zero-thought-deterministic: no prompt, transcript or model output is an input; inputs: git-trees/);
+  assert.doesNotMatch(r.stdout, /reasoning tokens read/, 'the output states what is not an input; it claims no count');
   const away = tmp('bloom-gate-chain-offline-');
   const v = gate(away, ['verify', s.out, '--trust', s.op.pub, '--intent', s.intent, '--boundary', s.boundary]);
   assert.equal(v.status, 0, v.stdout + v.stderr);

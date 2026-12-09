@@ -36,7 +36,7 @@ const CHAIN_CODES = {
 const CODES = { ...FINDINGS, ...RUN_CODES, ...CHAIN_CODES };
 // What a black-box attestation states about how its verdict was reached: the rule this code follows, not a
 // measurement. verdictOf reads these inputs only, and none of them is a prompt, a transcript or model output (the
-// only text read from a run is its test summary), so the number of reasoning tokens read is 0 by construction.
+// only text read from a run is its test summary): reasoning_tokens_inspected is 0 by construction, not by counting.
 const INSPECTION = { mode: 'zero-thought-deterministic', reasoning_tokens_inspected: 0, inputs: ['git-trees', 'proof-exit-codes', 'test-counts', 'diff-findings', 'intent-hash', 'boundary-proof'] };
 
 const canonical = (v) => {

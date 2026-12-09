@@ -113,7 +113,7 @@ function lines(doc) {
   const b = c.boundary;
   return [
     `chain:      intent ${short(c.intent_hash)} -> boundary ${short(b.digest)} (${b.gate}, ${b.baseline_digest ? `re-checked against lock ${short(b.baseline_digest)}` : 'never re-checked'}) -> final tree ${String(c.final_tree).slice(0, 10)}`,
-    `inspection: ${i.mode}: ${i.reasoning_tokens_inspected} reasoning tokens read; inputs: ${i.inputs.join(', ')}`,
+    `inspection: ${i.mode}: no prompt, transcript or model output is an input; inputs: ${i.inputs.join(', ')}`,
   ];
 }
 
