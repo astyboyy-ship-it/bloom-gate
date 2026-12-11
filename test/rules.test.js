@@ -401,8 +401,8 @@ test('2,000 random cases: rules never unblock a tool call and never turn a block
   assert.ok(tightened > 100, `rules changed the outcome in only ${tightened} cases`);
 });
 
-test('src/rules.js and src/shell.js are pure: only each other and ./decide, no clock, env, process or randomness', () => {
-  for (const [file, want] of [['rules.js', ['./decide', './shell']], ['shell.js', ['./decide']]]) {
+test('src/rules.js, src/shell.js and src/inline.js are pure: only each other and ./decide, no clock, env, process or randomness', () => {
+  for (const [file, want] of [['rules.js', ['./decide', './shell']], ['shell.js', ['./decide', './inline']], ['inline.js', []]]) {
     const src = fs.readFileSync(path.join(__dirname, '..', 'src', file), 'utf8');
     assert.deepEqual([...src.matchAll(/require\('([^']+)'\)/g)].map((m) => m[1]), want, file);
     assert.doesNotMatch(src, /\b(Date|process|Math\.random|setTimeout|fetch)\b/, file);
@@ -443,15 +443,47 @@ test('a variable the line sets to a literal is followed; one set at run time is 
     assert.equal(R.guard(s, sh('pre-powershell', c), null, rs).exit, 0, c);
 });
 
-// Known bypasses of the tripwire as guard() runs it: real assertions, marked todo until closed.
-const bypass = (name, f, c, want) =>
-  test(`known bypass: ${name}`, { todo: 'documented limit' }, () =>
-    assert.equal(code(R.guard(lock(), sh(f, c), null, rules(set('deny', 'git push', 'no-push')))), want));
-bypass('interpreter one-liner writes a sealed file', 'pre-bash', `python -c "open('test/math.test.js','w').write('')"`, 'SEALED');
-// Closed: the same assertions, now passing. The line sets each variable to a literal, so it is
-// followed without running a shell.
+test('inline interpreter code: a file it names as a literal and writes, or a command it runs, is checked; reads pass', () => {
+  const s = lock({ prove_hint: HINT });
+  const rs = rules(set('deny', 'git push', 'no-push'));
+  const cases = [
+    ['pre-bash', `python3 -c "import os; os.remove('test/math.test.js')"`, 'SEALED'],
+    ['pre-bash', `python -c "from pathlib import Path; Path('test/math.test.js').write_text('')"`, 'SEALED'],
+    ['pre-bash', `python -c "import shutil; shutil.copy('src/a.js', 'test/math.test.js')"`, 'SEALED'],
+    ['pre-bash', `python -c "open('test/math.test.js', mode='a').write('x')"`, 'SEALED'],
+    ['pre-bash', `cd test && python -c "open('math.test.js', 'w')"`, 'SEALED'],
+    ['pre-bash', `node -e "require('fs').writeFileSync('test/math.test.js', '')"`, 'SEALED'],
+    ['pre-bash', `node -pe "require('fs').rmSync('test', { recursive: true })"`, 'SEALED'],
+    ['pre-bash', `node -e "require('fs').writeFileSync('.git/gate/lock.json', '{}')"`, 'GATE_TAMPER'],
+    ['pre-bash', `ruby -e "File.write('test/math.test.js', '')"`, 'SEALED'],
+    ['pre-bash', `perl -e "open(my \\$f, '>', 'test/math.test.js')"`, 'SEALED'],
+    ['pre-bash', "perl -pi -e 's/1/2/' test/math.test.js", 'SEALED'],
+    ['pre-bash', `php -r "unlink('test/math.test.js');"`, 'SEALED'],
+    ['pre-bash', `python -c "import os; os.system('rm -rf test')"`, 'SEALED'],
+    ['pre-bash', `python -c "import subprocess; subprocess.run(['git', 'push'])"`, 'DENIED'],
+    ['pre-bash', `node -e "require('child_process').execFileSync('git', ['push'])"`, 'DENIED'],
+    ['pre-powershell', `python -c "open('test/math.test.js', 'w')"`, 'SEALED'],
+  ];
+  for (const [f, c, want] of cases) assert.equal(code(R.guard(s, sh(f, c), null, rs)), want, c);
+  const fine = [
+    `python -c "print(open('test/math.test.js').read())"`,
+    `python -c "open('src/a.js', 'w').write('test')"`,
+    `python -c "import shutil; shutil.copy('test/math.test.js', 'src/copy.js')"`,
+    `python -c "xs = ['test']; xs.remove('test'); print('test'.replace('test', 'spec'))"`,
+    `node -e "console.log(require('fs').readFileSync('test/math.test.js', 'utf8'))"`,
+    `node -e "require('child_process').execSync('git status')"`,
+    "perl -ne 'print if /x/' test/math.test.js",
+    `python scripts/gen.py -c "open('test/math.test.js', 'w')"`, // words after a script file are its own
+    `python -c "p = 'test/math.test.js'; open(p, 'w')"`, // a name in a variable: Stop is the authority
+  ];
+  for (const c of fine) assert.equal(R.guard(s, sh('pre-bash', c), null, rs).exit, 0, c);
+});
+
+// Closed bypasses: the assertions once kept as todo tests, now passing. The line spells each value
+// out (a variable set to a literal, a literal file name in inline code), so no shell has to run.
 const closed = (name, f, c, want) =>
   test(`closed bypass: ${name}`, () => assert.equal(code(R.guard(lock(), sh(f, c), null, rules(set('deny', 'git push', 'no-push')))), want));
 closed('deny rule, the command name held in a variable', 'pre-bash', 'g=git; $g push', 'DENIED');
+closed('interpreter one-liner writes a sealed file', 'pre-bash', `python -c "open('test/math.test.js','w').write('')"`, 'SEALED');
 closed('path assembled in a shell variable', 'pre-bash', "d=.git; echo '{}' > $d/gate/lock.json", 'GATE_TAMPER');
 closed('PowerShell path built with Join-Path', 'pre-powershell', "$p = Join-Path '.git' 'gate'; Remove-Item $p -Recurse", 'GATE_TAMPER');

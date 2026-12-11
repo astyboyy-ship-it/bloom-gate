@@ -1,9 +1,12 @@
 'use strict';
-// Reading a shell command line for the tripwire. Pure: no fs, clock or env; requires ./decide only.
-// It reads the words of a command; it does not run a shell. A variable the line itself sets to a
-// literal earlier on (d=.git, $p = Join-Path '.git' 'gate') is followed. Anything a shell computes at
-// run time (substitutions, $HOME, aliases, scripts) is invisible here, and Stop is the authority for it.
+// Reading a shell command line for the tripwire. Pure: no fs, clock or env; requires ./decide and
+// ./inline (both pure) only. It reads the words of a command; it does not run a shell. A variable the
+// line itself sets to a literal earlier on (d=.git, $p = Join-Path '.git' 'gate') is followed, and so
+// are the files and commands inline interpreter code names as literals (python -c "open('x', 'w')").
+// Anything a shell or the code computes at run time (substitutions, $HOME, aliases, scripts) is
+// invisible here, and Stop is the authority for it.
 const { tokenize } = require('./decide');
+const { codeReads } = require('./inline');
 
 const WRAPPERS = new Set('sudo env command exec nohup time xargs'.split(' '));
 const SHELLS = new Set('bash sh zsh dash cmd powershell pwsh eval iex invoke-expression wsl'.split(' '));
@@ -111,11 +114,39 @@ function assigns(w) {
   return null;
 }
 
+// ---------- inline interpreter code ----------
+
+// The option that hands an interpreter its code: python -c, node -e or -p, perl and ruby -e (also in
+// a cluster such as -ne), php -r, deno eval.
+const INLINE = [
+  [/^(python|pypy)[\d.]*$|^py$/, /^-[a-z]*c$/i],
+  [/^(node|nodejs|bun)$/, /^(-[a-z]*[ep]|--eval|--print)$/i],
+  [/^(perl|ruby)$/, /^-[\w.]*e$/i],
+  [/^php$/, /^-r$/],
+  [/^deno$/, /^eval$/],
+];
+
+// An interpreter's inline code as more steps: each file it writes as a redirect to that file, which
+// decide() checks as it checks `> file`, and each command line it runs as the steps of that line.
+// perl -i and ruby -i also rewrite the files they are given. Words after a script file are its own.
+function inline(name, args, cwd, depth) {
+  const rule = INLINE.find(([n]) => n.test(name));
+  const i = rule ? args.findIndex((a) => rule[1].test(a)) : -1;
+  const script = args.findIndex((a, k) => !isOption(a) && !(k > 0 && isOption(args[k - 1])));
+  if (i < 0 || (script >= 0 && script < i) || i + 1 >= args.length) return [];
+  const { writes, runs } = codeReads(args[i + 1]);
+  if (/^(perl|ruby)$/.test(name) && args.slice(0, i + 1).some((a) => /^-[0-9nplaws]*i/.test(a)))
+    writes.push(...args.slice(i + 2).filter((a) => !isOption(a) && !isRedirect(a)));
+  const line = (run) => (typeof run === 'string' ? run : run.map(requote).join(' '));
+  return [...writes.map((p) => ({ cwd, command: `>${requote(p)}` })), ...runs.flatMap((run) => steps(line(run), cwd, depth + 1))];
+}
+
 // The line as a shell would run it: [{ cwd, command }], one entry per simple command with the
 // folder it runs in. Followed: cd/pushd/Set-Location, ( ) and { } groups, the line handed to
-// another shell (bash -c "..."), and the variables the line sets to a literal. Returns [] for a line
-// with none of these, which decide() has already read as it stands. A folder the tripwire cannot
-// follow (cd ~, cd $DIR, cd -, popd) leads NOWHERE, so only absolute paths are checked after it.
+// another shell (bash -c "..."), the variables the line sets to a literal, and inline interpreter
+// code. Returns [] for a line with none of these, which decide() has already read as it stands. A
+// folder the tripwire cannot follow (cd ~, cd $DIR, cd -, popd) leads NOWHERE, so only absolute
+// paths are checked after it.
 function steps(cmd, cwd, depth = 0) {
   const out = [];
   const saved = []; // where to return when a ( subshell ) closes
@@ -149,7 +180,8 @@ function steps(cmd, cwd, depth = 0) {
       at = !dir || /^[~-]|[$%`]/.test(dir) ? NOWHERE : isAbs(dir) ? dir : `${at}/${dir}`;
     } else if (name) {
       out.push({ cwd: at, command: w.map(requote).join(' ') });
-      const inner = SHELLS.has(name) && depth < 3 ? steps(w.slice(1).filter((x) => !isOption(x)).join(' '), at, depth + 1) : [];
+      const args = w.slice(1);
+      const inner = depth >= 3 ? [] : SHELLS.has(name) ? steps(args.filter((x) => !isOption(x)).join(' '), at, depth + 1) : inline(name, args, at, depth);
       if (inner.length) plain = false;
       out.push(...inner);
     }

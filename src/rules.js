@@ -187,8 +187,8 @@ function guard(state, event, tree, rules) {
   if (ev.hook_event_name === 'PreToolUse' && out.exit === 0 && SHELL_TOOLS.has(ev.tool_name)) {
     const cmd = String((ev.tool_input && ev.tool_input.command) || '');
     // Read the line once more as a shell would run it: each command in the folder its `cd` put it
-    // in, with the variables the line set to a literal, and the line inside `bash -c "..."` too.
-    // Each reading only adds blocks.
+    // in, with the variables the line set to a literal, the line inside `bash -c "..."`, and what
+    // inline interpreter code writes or runs. Each reading only adds blocks.
     const read = out.state ? steps(cmd, ev.cwd || state.root) : [];
     for (const line of [cmd, ...read.map((st) => st.command)]) {
       const t = tamper(line, out.state ? state.prove_hint : '');

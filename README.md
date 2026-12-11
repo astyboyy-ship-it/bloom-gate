@@ -48,16 +48,16 @@ It catches an agent that **overclaims**:
 
 It does **not** contain an agent that **attacks**. The agent runs as the same OS user as the gate and
 can, with effort, rewrite anything the gate reads. Bloom Gate is not a security sandbox. The shell check
-is a tripwire: it reads the words of a line, following `cd`, `( )` groups, `bash -c "…"` and variables
-the line sets to a literal, and never runs a shell, so a value only a run gives (a substitution, `$HOME`,
-a script file) is invisible to it. The authority is the Stop check, which hashes every non-ignored file.
+is a tripwire: it reads the words of a line, following `cd`, `( )` groups, `bash -c "…"`, variables the
+line sets to a literal, and the files and commands that inline code (`python -c`, `node -e`) names as
+literals. It never runs a shell or the code, so a value only a run gives (a substitution, `$HOME`, a
+script file) is invisible to it. The authority is the Stop check, which hashes every non-ignored file.
 
 ### Known bypasses
 
-Each is a real assertion kept as a `todo` test until it is closed. The first is code the shell check does
-not read; the last three are outside what the hooks' hash sees (`gate verify` sees the case rename).
+Each is a real assertion kept as a `todo` test until it is closed. All three are outside what the
+hooks' hash sees (`gate verify` sees the case rename).
 
-- `known bypass: interpreter one-liner writes a sealed file`
 - `known bypass: an environment variable the proof inherits`
 - `known bypass: a fix in a gitignored file plus any tracked in-scope change`
 - `known bypass: a rename that only changes letter case (case-insensitive file systems)`
@@ -187,7 +187,7 @@ The full list is in [docs/limits.md](docs/limits.md). The ones to know first:
 ## Development
 
 `node --test` runs everything; `npm run stress` and `npm run demo` are separate. `src/decide.js` is pure
-(no fs, clock, env or require), as are `src/rules.js`, `src/shell.js`, `src/spec.js`, `src/signal.js` and `src/integrity.js`;
+(no fs, clock, env or require), as are `src/rules.js`, `src/shell.js`, `src/inline.js`, `src/spec.js`, `src/signal.js` and `src/integrity.js`;
 decide and rules are replayed against recorded hook payloads in `fixtures/`. `test/docs.test.js` fails if
 this README or `docs/` names a code, risk, check, event, command or test the code does not have, or the
 reverse. Measured on 20,000 files (Windows 11, Node 24): `PreToolUse` 172 ms, a repeat `Stop` 0.83 s,

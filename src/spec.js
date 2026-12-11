@@ -37,7 +37,7 @@ const RUNNER_FILE = new RegExp(
 const NOT_CHECKED = [
   'whether the proof tests the right thing: PROVEN means it exited 0, not that it is a good proof',
   'gitignored files, and the environment the proof inherits',
-  'anything a shell works out at run time: substitutions, variables not set to a literal on the line, interpreter one-liners, scripts',
+  'anything a shell or inline code works out at run time: substitutions, variables not set to a literal on the line, scripts',
   'what the agent says: a claim in chat is not checked; the stop is',
 ];
 
