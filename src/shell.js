@@ -1,7 +1,8 @@
 'use strict';
 // Reading a shell command line for the tripwire. Pure: no fs, clock or env; requires ./decide only.
-// It reads the words of a command; it does not run a shell. Anything a shell computes at run time
-// (variables, substitutions, aliases, scripts) is invisible here, and Stop is the authority for it.
+// It reads the words of a command; it does not run a shell. A variable the line itself sets to a
+// literal earlier on (d=.git, $p = Join-Path '.git' 'gate') is followed. Anything a shell computes at
+// run time (substitutions, $HOME, aliases, scripts) is invisible here, and Stop is the authority for it.
 const { tokenize } = require('./decide');
 
 const WRAPPERS = new Set('sudo env command exec nohup time xargs'.split(' '));
@@ -70,14 +71,55 @@ function tamper(cmd, hint) {
 
 const requote = (w) => (isRedirect(w) || !/[\s;|&<>'"]|^$/.test(w) ? w : w.includes('"') ? `'${w.replace(/'/g, '')}'` : `"${w}"`);
 
+// ---------- variables the line sets ----------
+
+const VAR = /\$\{?((?:env:)?[a-z_]\w*)\}?/gi;
+const isLiteral = (v) => typeof v === 'string' && !/[$`(){}]|^~/.test(v);
+// A word with every variable the line set to a literal replaced by its value. Names are compared
+// without case, as PowerShell does. Any other variable stays, and a path with a `$` left is not checked.
+const expand = (w, vars) => w.replace(VAR, (m, n) => (vars.has(n.toLowerCase()) ? vars.get(n.toLowerCase()) : m));
+
+// Join-Path [-Path] a [-ChildPath] b [more] and [IO.Path]::Combine(a, b): the parts joined with '/'.
+function joinPath(args) {
+  const named = {};
+  const pos = [];
+  for (let i = 0; i < args.length; i++) {
+    const m = /^-(path|childpath)$/i.exec(args[i]);
+    if (m) named[m[1].toLowerCase()] = args[++i];
+    else if (!isOption(args[i])) pos.push(args[i]);
+  }
+  const parts = [named.path ?? pos.shift(), named.childpath ?? pos.shift(), ...pos];
+  return parts.every(isLiteral) ? parts.join('/') : null;
+}
+
+// The value the words of an assignment give, or null when only running them would tell.
+function valueOf(w) {
+  const combine = /^\[(?:system\.)?io\.path\]::combine\((.*?)\)?$/i.exec(w.join(' '));
+  if (combine) return joinPath(combine[1].split(',').map((x) => x.trim()));
+  if (w.length === 1) return isLiteral(w[0]) ? w[0] : null;
+  return w.length > 1 && base(w[0].replace(/^\(/, '')) === 'join-path' ? joinPath(w.slice(1)) : null;
+}
+
+// The variables one command sets, as [name, value words]: NAME=value words alone (also after export
+// or local), or $name = value (PowerShell). null when the command runs something.
+function assigns(w) {
+  const a = /^(export|local|declare|typeset|readonly)$/.test(w[0]) ? w.slice(1).filter((x) => !isOption(x)) : w;
+  if (a.length && a.every((x) => /^[a-z_]\w*=/i.test(x))) return a.map((x) => [x.slice(0, x.indexOf('=')), [x.slice(x.indexOf('=') + 1)]]);
+  const m = /^\$((?:env:)?[a-z_]\w*)(?:=([\s\S]*))?$/i.exec(w[0] || '');
+  if (m && m[2] !== undefined) return [[m[1], [m[2], ...w.slice(1)].filter(Boolean)]];
+  if (m && /^=(?!=)/.test(w[1] || '')) return [[m[1], [w[1].slice(1), ...w.slice(2)].filter(Boolean)]];
+  return null;
+}
+
 // The line as a shell would run it: [{ cwd, command }], one entry per simple command with the
-// folder it runs in. Followed: cd/pushd/Set-Location, ( ) and { } groups, and the line handed to
-// another shell (bash -c "..."). Returns [] for a line with none of these, which decide() has
-// already read as it stands. A folder the tripwire cannot follow (cd ~, cd $DIR, cd -, popd) leads
-// NOWHERE, so only absolute paths are checked after it.
+// folder it runs in. Followed: cd/pushd/Set-Location, ( ) and { } groups, the line handed to
+// another shell (bash -c "..."), and the variables the line sets to a literal. Returns [] for a line
+// with none of these, which decide() has already read as it stands. A folder the tripwire cannot
+// follow (cd ~, cd $DIR, cd -, popd) leads NOWHERE, so only absolute paths are checked after it.
 function steps(cmd, cwd, depth = 0) {
   const out = [];
   const saved = []; // where to return when a ( subshell ) closes
+  const vars = new Map(); // name -> the literal this line set it to
   let at = String(cwd || NOWHERE);
   let plain = depth === 0;
   for (const seg of tokenize(cmd)) {
@@ -88,9 +130,18 @@ function steps(cmd, cwd, depth = 0) {
     const end = words.length - 1;
     const close = /[)}]*$/.exec(words[end])[0];
     words[end] = words[end].slice(0, words[end].length - close.length);
-    const w = words.filter(Boolean);
+    const raw = words.filter(Boolean);
     if (open || close) plain = false;
     for (const ch of open) if (ch === '(') saved.push(at);
+    for (const x of raw) if (/^[a-z_]\w*=.*(\$\(|`)/i.test(x)) vars.delete(x.slice(0, x.indexOf('=')).toLowerCase()); // d=$(cmd ...)
+    const set = assigns(raw);
+    for (const [n, v] of set || []) {
+      const value = valueOf(v.map((x) => expand(x, vars)));
+      if (value === null) vars.delete(n.toLowerCase()); // set to something only a run would tell
+      else vars.set(n.toLowerCase(), value);
+    }
+    const w = set ? [] : raw.map((x) => expand(x, vars));
+    if (w.some((x, i) => x !== raw[i])) plain = false;
     const name = w.length ? base(w[0]) : '';
     if (MOVES.has(name)) {
       plain = false;

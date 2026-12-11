@@ -49,5 +49,5 @@ that no one accepted; `gate spec` on the live lock shows it, marked as not accep
 
 - whether the proof tests the right thing: PROVEN means it exited 0, not that it is a good proof
 - gitignored files, and the environment the proof inherits
-- anything a shell works out at run time: variables, substitutions, interpreter one-liners, scripts
+- anything a shell works out at run time: substitutions, variables not set to a literal on the line, interpreter one-liners, scripts
 - what the agent says: a claim in chat is not checked; the stop is

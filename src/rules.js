@@ -186,14 +186,18 @@ function guard(state, event, tree, rules) {
   const out = run(event);
   if (ev.hook_event_name === 'PreToolUse' && out.exit === 0 && SHELL_TOOLS.has(ev.tool_name)) {
     const cmd = String((ev.tool_input && ev.tool_input.command) || '');
-    const t = tamper(cmd, out.state ? state.prove_hint : '');
-    if (t) return block(out, ev.tool_name, 'GATE_TAMPER', t.what, t.note);
-    const d = denied(cmd, rules);
-    if (d)
-      return block(out, ev.tool_name, 'DENIED', `${d.value} (standing rule ${d.key})`, 'The user ruled this command out once, for every session. Do not work around it; if the task really needs it, stop and tell the user.');
     // Read the line once more as a shell would run it: each command in the folder its `cd` put it
-    // in, and the line inside `bash -c "..."` too. This only adds blocks.
-    for (const st of out.state ? steps(cmd, ev.cwd || state.root) : []) {
+    // in, with the variables the line set to a literal, and the line inside `bash -c "..."` too.
+    // Each reading only adds blocks.
+    const read = out.state ? steps(cmd, ev.cwd || state.root) : [];
+    for (const line of [cmd, ...read.map((st) => st.command)]) {
+      const t = tamper(line, out.state ? state.prove_hint : '');
+      if (t) return block(out, ev.tool_name, 'GATE_TAMPER', t.what, t.note);
+      const d = denied(line, rules);
+      if (d)
+        return block(out, ev.tool_name, 'DENIED', `${d.value} (standing rule ${d.key})`, 'The user ruled this command out once, for every session. Do not work around it; if the task really needs it, stop and tell the user.');
+    }
+    for (const st of read) {
       const o = run({ ...ev, cwd: st.cwd, tool_input: { ...ev.tool_input, command: st.command } });
       if (o.exit === 2) return o;
     }

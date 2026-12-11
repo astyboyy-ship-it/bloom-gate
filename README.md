@@ -48,19 +48,16 @@ It catches an agent that **overclaims**:
 
 It does **not** contain an agent that **attacks**. The agent runs as the same OS user as the gate and
 can, with effort, rewrite anything the gate reads. Bloom Gate is not a security sandbox. The shell check
-is a tripwire: it reads the words of a line, following `cd`, `( )` groups and `bash -c "…"`, and never
-runs a shell, so a variable, a substitution or a script file is invisible to it. The authority is the
-Stop check, which hashes every non-ignored file.
+is a tripwire: it reads the words of a line, following `cd`, `( )` groups, `bash -c "…"` and variables
+the line sets to a literal, and never runs a shell, so a value only a run gives (a substitution, `$HOME`,
+a script file) is invisible to it. The authority is the Stop check, which hashes every non-ignored file.
 
 ### Known bypasses
 
-Each is a real assertion kept as a `todo` test until it is closed. The first four need a shell to be
-evaluated; the last three are outside what the hooks' hash sees (`gate verify` sees the case rename).
+Each is a real assertion kept as a `todo` test until it is closed. The first is code the shell check does
+not read; the last three are outside what the hooks' hash sees (`gate verify` sees the case rename).
 
 - `known bypass: interpreter one-liner writes a sealed file`
-- `known bypass: path assembled in a shell variable`
-- `known bypass: PowerShell path built with Join-Path`
-- `known bypass: deny rule, the command name held in a variable`
 - `known bypass: an environment variable the proof inherits`
 - `known bypass: a fix in a gitignored file plus any tracked in-scope change`
 - `known bypass: a rename that only changes letter case (case-insensitive file systems)`

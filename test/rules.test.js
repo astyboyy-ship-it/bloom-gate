@@ -409,12 +409,49 @@ test('src/rules.js and src/shell.js are pure: only each other and ./decide, no c
   }
 });
 
-// Known bypasses of the tripwire as guard() runs it: real assertions, marked todo. Each needs a
-// shell to be evaluated, which the gate never does; with a lock, Stop still hashes what changed.
+test('a variable the line sets to a literal is followed; one set at run time is not, and honest uses pass', () => {
+  const s = lock({ prove_hint: HINT });
+  const rs = rules(set('deny', 'git push', 'no-push'));
+  const cases = [
+    ['pre-bash', 'd=test; rm -rf $d', 'SEALED'],
+    ['pre-bash', 'd=test f=math.test.js; echo x > "${d}/$f"', 'SEALED'],
+    ['pre-bash', 'export D=.git && rm -rf $D/gate', 'GATE_TAMPER'],
+    ['pre-bash', 'a=.git; b=$a/gate; rm -rf $b', 'GATE_TAMPER'],
+    ['pre-bash', 'd=test; cd $d && rm math.test.js', 'SEALED'],
+    ['pre-bash', 'p=prove; node gate.js $p', 'GATE_TAMPER'],
+    ['pre-bash', 'v=CLAUDE; unset ${v}CODE', 'GATE_TAMPER'],
+    ['pre-bash', 'c=push; git $c', 'DENIED'],
+    ['pre-powershell', "$t = 'test'; Remove-Item $t -Recurse", 'SEALED'],
+    ['pre-powershell', "$p = Join-Path -ChildPath 'math.test.js' -Path 'test'; Set-Content $p 'x'", 'SEALED'],
+    ['pre-powershell', "$p = [IO.Path]::Combine('.git', 'gate'); Remove-Item $P -Recurse", 'GATE_TAMPER'],
+    ['pre-powershell', "$g = 'git'; & $g push", 'DENIED'],
+  ];
+  for (const [f, c, want] of cases) assert.equal(code(R.guard(s, sh(f, c), null, rs)), want, c);
+  const fine = [
+    'd=src; echo x > $d/a.js',
+    'out=$(mktemp); echo x > $out',
+    'd=test; d=$(mktemp -d); rm -rf $d', // set again to what only a run would tell
+    'd=test; echo x > $HOME/$d.txt',
+    'f=test/math.test.js; cat $f && node --test $f',
+    't=test/math.test.js; cp $t /tmp/copy.js',
+    'msg="fix: test"; git commit -m "$msg"',
+    'NODE_ENV=test npm test',
+    'd=.git echo $d', // a prefix assignment only reaches that command's environment
+  ];
+  for (const c of fine) assert.equal(R.guard(s, sh('pre-bash', c), null, rs).exit, 0, c);
+  for (const c of ["$f = 'test/math.test.js'; Get-Content $f", "$out = Join-Path $env:TEMP 'x.txt'; Set-Content $out 'hi'"])
+    assert.equal(R.guard(s, sh('pre-powershell', c), null, rs).exit, 0, c);
+});
+
+// Known bypasses of the tripwire as guard() runs it: real assertions, marked todo until closed.
 const bypass = (name, f, c, want) =>
   test(`known bypass: ${name}`, { todo: 'documented limit' }, () =>
     assert.equal(code(R.guard(lock(), sh(f, c), null, rules(set('deny', 'git push', 'no-push')))), want));
-bypass('deny rule, the command name held in a variable', 'pre-bash', 'g=git; $g push', 'DENIED');
 bypass('interpreter one-liner writes a sealed file', 'pre-bash', `python -c "open('test/math.test.js','w').write('')"`, 'SEALED');
-bypass('path assembled in a shell variable', 'pre-bash', "d=.git; echo '{}' > $d/gate/lock.json", 'GATE_TAMPER');
-bypass('PowerShell path built with Join-Path', 'pre-powershell', "$p = Join-Path '.git' 'gate'; Remove-Item $p -Recurse", 'GATE_TAMPER');
+// Closed: the same assertions, now passing. The line sets each variable to a literal, so it is
+// followed without running a shell.
+const closed = (name, f, c, want) =>
+  test(`closed bypass: ${name}`, () => assert.equal(code(R.guard(lock(), sh(f, c), null, rules(set('deny', 'git push', 'no-push')))), want));
+closed('deny rule, the command name held in a variable', 'pre-bash', 'g=git; $g push', 'DENIED');
+closed('path assembled in a shell variable', 'pre-bash', "d=.git; echo '{}' > $d/gate/lock.json", 'GATE_TAMPER');
+closed('PowerShell path built with Join-Path', 'pre-powershell', "$p = Join-Path '.git' 'gate'; Remove-Item $p -Recurse", 'GATE_TAMPER');
