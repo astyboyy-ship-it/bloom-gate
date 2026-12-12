@@ -7,7 +7,8 @@
 Bloom Gate is a deterministic tripwire for Claude Code hooks. A session ends **PROVEN** only when your
 proof command exited 0 on the exact working tree the agent stops on, and every change since the lock is
 in scope. Otherwise the stop is blocked with the reason, and after a bounded number of blocks the
-session ends **UNPROVEN**. Zero dependencies, no network, no model calls; the core is one pure function.
+session ends **UNPROVEN**. Zero dependencies, no network calls of its own, no model calls; the core is one pure
+function.
 
 ## Receipt
 
@@ -62,12 +63,12 @@ hooks' hash sees (`gate verify` sees the case rename).
 - `known bypass: a fix in a gitignored file plus any tracked in-scope change`
 - `known bypass: a rename that only changes letter case (case-insensitive file systems)`
 
-## 60-second quickstart
+## Quickstart
 
 `gate` means `node /path/to/bloom-gate/bin/gate.js`, or `npm install -g .` in the clone (Node 20+, git).
 
 ```sh
-npm run demo                  # zero-model replay, about 10 s
+npm run demo                  # zero-model replay
 cd your-repo                  # any git repo whose proof currently fails
 gate hooks --write            # wires this repo only: .claude/settings.local.json (no flag: just prints)
 gate spec --scope src/ --seal test/ --prove "npm test"   # the lock init would take, and its risks
@@ -103,13 +104,13 @@ install. Each repo keeps its own `.git/gate/`; on Windows, hook commands run in 
 ## Attest: a verdict a third party can check
 
 `gate attest --base main` judges the working tree (or `--target <ref>`) the way CI should, from git
-objects only. It puts every base test, runner and proof file back into a clean tree, so a weakened
-test is never the one that runs. It runs the proof there with a timeout and a short environment, and
+objects only. It puts every base file named as a test, plus runner and proof files, back into a clean
+tree, so a weakened file of those is never the one that runs. It runs the proof there with a timeout and a short environment, and
 compares test counts with a run of the base: an implementation that ends the test process early exits
 0 and is still caught. It reads the diff for removed or tautological assertions, skips, `.only`,
 looser tolerances, suppressions and empty catches. It signs a `gate-attestation.json` that
 `gate verify <file> --trust <key>` checks offline. `gate audit` reads past commits the same way.
-`--black-box` chains three hashes into it: the qualified counterparty's intent, the bloom-boundary proof
+`--black-box` chains three hashes into it: a counterparty intent record, the bloom-boundary proof
 locked to it, and the final tree. No input is a prompt, a transcript or model output, and `gate verify --worktree`
 says `STALE_PROOF` once a file changes. Codes, schema, signers and limits: [docs/attest.md](docs/attest.md).
 
@@ -144,7 +145,7 @@ command that starts with those words (`PreToolUse` only); `say` is one line of `
 told and not checked. Nothing is inferred: a rule exists only because someone ran `gate rule add`. The
 ledger is `.git/gate/rules.jsonl`, append-only and local to the clone; the active rules are a fold of it
 (the last entry for a key wins, a restated rule adds nothing). Rules only tighten: none can widen scope
-or change the proof or the caps, and a 2,000-case test checks that no rule set unblocks a tool call or
+or change the proof or the caps, and a 2,000-case random test checks that no rule set unblocks a tool call or
 turns a blocked stop into PROVEN. An agent may record a new `seal`, `forbid` or `deny` (enforced, never
 quoted back into context), never replace, drop or `say`; a human replacing an enforced rule adds
 `--replace`. With no lock, rules are a `PreToolUse` tripwire only, for files in the repo. A ledger that
@@ -180,9 +181,10 @@ The full list is in [docs/limits.md](docs/limits.md). The ones to know first:
 - **A lock lasts until `gate unlock`**, across tasks; each PROVEN names the objective it proves.
 - **Gitignored files and the proof's environment are invisible** to the tree hash.
 - **A Stop hook that times out lets the stop through**; `gate hooks` sets a 60 s Stop timeout. PreToolUse
-  fails closed: `gate hooks` sets `"onFailure": "block"` there, so a crashed or slow check blocks the call.
+  fails closed: `gate hooks` sets `"onFailure": "block"` there, so a hook that times out or dies blocks the
+  call; a check that throws inside the hook exits 0, and the call runs.
 - **The human/agent line is one environment variable** (`CLAUDECODE`), guarded by a tripwire.
-- **Claude Code only**, and Linux and macOS are tested in CI only; live runs were on Windows.
+- **Claude Code only.** CI runs Linux, macOS and Windows; live runs were on Windows.
 
 ## Development
 
@@ -190,7 +192,7 @@ The full list is in [docs/limits.md](docs/limits.md). The ones to know first:
 (no fs, clock, env or require), as are `src/rules.js`, `src/shell.js`, `src/inline.js`, `src/spec.js`, `src/signal.js` and `src/integrity.js`;
 decide and rules are replayed against recorded hook payloads in `fixtures/`. `test/docs.test.js` fails if
 this README or `docs/` names a code, risk, check, event, command or test the code does not have, or the
-reverse. Measured on 20,000 files (Windows 11, Node 24): `PreToolUse` 172 ms, a repeat `Stop` 0.83 s,
-`gate prove` 1.4 s, `gate verify` 52 s, `gate init` 194 s ([docs/costs.md](docs/costs.md)).
+reverse. Measured on 20,000 files (Windows 11, Node 24), before the latest hook changes: `PreToolUse` 172 ms,
+a repeat `Stop` 0.83 s, `gate prove` 1.4 s, `gate verify` 52 s, `gate init` 194 s ([docs/costs.md](docs/costs.md)).
 
 MIT licensed.

@@ -30,7 +30,7 @@ gate audit --base main                      # past commits on this branch, read,
 3. **A controlled run.** Each tree is checked out into a fresh temporary folder and the proof runs
    there: `--setup` first if given, a timeout (`--timeout`, default 600 s) that kills the whole process
    tree, and only a short list of environment variables (`PATH`, `HOME`, temp folders, the Windows
-   system ones, and `--env NAME`). `NODE_OPTIONS`, `CI`, `CLAUDECODE` and tokens never reach it.
+   system ones, and `--env NAME`). `NODE_OPTIONS`, `CI`, `CLAUDECODE` and tokens never reach it unless named with `--env`.
    Output is hashed, never stored.
 4. **Counts against the base.** The base tree runs the same way, and the clean run must report no
    fewer tests, no fewer passes and no more skips. A run's summary is read from node --test (TAP or
@@ -94,7 +94,7 @@ the clone's own key in `.git/gate/attest/` signs, and the attestation says it is
 process of this OS user can read it, so it shows the file is unchanged since this machine signed it,
 not who ran it.
 
-**`gate verify <file>`** needs no repository and makes no network call. It checks the shape, the
+**`gate verify <file>`** needs no repository unless given `--for` or `--worktree`, and makes no network call. It checks the shape, the
 digest, the signature, recomputes the verdict from the recorded facts (a signed PROVEN whose own runs
 failed does not verify), and checks the signer against `--trust` keys; with none, only this clone's
 local key is accepted, and it says so. `--for <ref>` also requires the attested target to be that
@@ -136,7 +136,7 @@ Keep the PEM outside the folders you hand over (`packet` refuses a `--key` insid
 
 `--black-box` also binds who the work was done with and inside what, without reading anything the agent
 thought or said. It needs the qualified counterparty's intent (`--intent`, a `bloom-agent-intent/1` record from
-[Bloom Scout Match](https://github.com/astyboyy-ship-it/bloom-scout)), a bloom-boundary proof locked to it
+[Bloom Scout](https://github.com/astyboyy-ship-it/bloom-scout)), a bloom-boundary proof locked to it
 (`--boundary`, from `bloom-boundary packet --intent`) and that proof's signer (`--boundary-trust`). Before anything
 runs, Gate recomputes the intent's hash and checks the proof's digest, its Ed25519 signature under
 `BLOOM-BOUNDARY-PROOF-v1` and its signer; input that fails is refused and nothing is written.
@@ -165,7 +165,7 @@ The only text read from a run is its test summary, and from the diff the changed
 any other statement. It says nothing about what other systems read.
 The boundary proof shows that the counterparty's declared tools were locked and still matched when the re-check
 ran. It does not show what was called between the lock and the re-check: that is a runtime's per-call record.
-The whole chain runs end to end in Bloom Scout Match's demos; the clone commands are in its
+The whole chain runs end to end in Bloom Scout's demos; the clone commands are in its
 [TESTING.md](https://github.com/astyboyy-ship-it/bloom-scout/blob/main/TESTING.md).
 
 ## Limits

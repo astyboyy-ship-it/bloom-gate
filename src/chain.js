@@ -1,7 +1,7 @@
 'use strict';
 // gate attest --black-box, and the chain checks of gate verify. A black-box attestation also binds who the
 // work was done with and inside what. One signed receipt chains three hashes:
-//   intent_hash   the qualified counterparty (a bloom-agent-intent/1 record from Bloom Scout Match),
+//   intent_hash   the qualified counterparty (a bloom-agent-intent/1 record from Bloom Scout),
 //   boundary      the bloom-boundary proof that locked the session to that intent, re-checked after the work,
 //   final_tree    the tree the proof passed on (the attestation's own target).
 // Every input is a hash, a signature, an exit code or a count. The verdict (attest.js verdictOf) is recomputed
@@ -36,7 +36,7 @@ function readJson(f, k) {
   }
 }
 
-// The hash Scout Match, bloom-boundary and Gate all compute: SHA-256 of the canonical JSON of the record
+// The hash Bloom Scout, bloom-boundary and Gate all compute: SHA-256 of the canonical JSON of the record
 // without intentHash. Recomputed, never read: an intent edited after it was hashed does not match itself.
 function intentHash(doc) {
   if (!obj(doc) || doc.schema !== INTENT_SCHEMA) return { hash: null, problem: `it is not a ${INTENT_SCHEMA} record` };
