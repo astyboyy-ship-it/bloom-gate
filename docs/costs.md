@@ -1,7 +1,8 @@
 # Measured costs
 
 Windows 11, Node 24, Git 2.56, `npm run stress`: 20,000 files of 2 KB, `core.autocrlf=true`. Two runs
-on the same laptop; the slower one is shown, the faster in brackets. Nothing here was measured on
+on the same laptop; the slower one is shown, the faster in brackets. The laptop's processor and
+power state were not recorded, and the hooks have changed since: these are not current figures. Nothing here was measured on
 Linux or macOS.
 
 | step | time |
