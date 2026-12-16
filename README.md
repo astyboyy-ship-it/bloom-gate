@@ -91,6 +91,7 @@ gate unlock                   # human only: archives the lock to .git/gate/archi
 | `gate signal` | anyone | HIT, BORDERLINE or MISS from named checks on this tree; writes no gate state |
 | `gate attest` | CI, or a human | judges a change from a clean tree with the base's tests put back; writes a signed attestation |
 | `gate audit` | anyone | reads past commits for weakened tests and checks; runs nothing |
+| `gate claim` | CI, or a human | opt-in: an attestation as a signed bloom-claim/1 `tests.pass` claim, or `--verify` one offline ([docs/claim.md](docs/claim.md)) |
 
 Wired hooks: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `Stop`.
 

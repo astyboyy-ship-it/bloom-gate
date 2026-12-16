@@ -17,6 +17,7 @@
 //                         signed attestation, with a post-quantum cosignature when given a PQ key (src/pqkeys.js)
 //   gate verify <attestation> [--trust key [--trust-pq ALG:key]]   check one offline;  gate audit   read past commits
 //                         (src/attestcmd.js)
+//   gate claim <attestation> --key pem   the attestation as a signed bloom-claim/1 claim (src/claim.js)
 // Runtime state: <git dir>/gate/ (lock.json, rules.jsonl, log.jsonl, index, archive/).
 const fs = require('node:fs');
 const path = require('node:path');
@@ -366,8 +367,9 @@ function cmdHooks(argv) {
 const cmdRule = (argv) => ledger.cmd(argv, mustRepo(), isAgent() ? 'agent' : 'human', log);
 const cmdAttest = (argv) => require('../src/attestcmd').attest(argv, mustRepo(), readLock);
 const cmdAudit = (argv) => require('../src/attestcmd').audit(argv, mustRepo(), readLock);
+const cmdClaim = (argv) => require('../src/claim').cmd(argv); // an attestation as a bloom-claim/1 claim (opt-in)
 
-const cmds = { init: cmdInit, spec: cmdSpec, hook: cmdHook, prove: cmdProve, verify: cmdVerify, unlock: cmdUnlock, hooks: cmdHooks, rule: cmdRule, signal: cmdSignal, attest: cmdAttest, audit: cmdAudit };
+const cmds = { init: cmdInit, spec: cmdSpec, hook: cmdHook, prove: cmdProve, verify: cmdVerify, unlock: cmdUnlock, hooks: cmdHooks, rule: cmdRule, signal: cmdSignal, attest: cmdAttest, audit: cmdAudit, claim: cmdClaim };
 const [cmd, ...rest] = process.argv.slice(2);
 if (!cmds[cmd]) {
   process.stderr.write(`usage: gate ${Object.keys(cmds).join('|')}\n`);
