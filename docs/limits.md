@@ -17,7 +17,8 @@ first few; this is the full list. The known bypasses, each kept as a `todo` test
 - **A lock lasts until `gate unlock`, across tasks and sessions.** A later task is judged by the same
   objective and proof; a lock taken green proves no fix at all. Every PROVEN message names the objective,
   says when the lock was taken green, and says when the lock already proved an earlier tree.
-- **Gitignored paths are invisible** to the tree hash; `UNEXPLAINED_PASS` covers only an ignored-only fix.
+- **Gitignored paths are invisible** to the tree hash; `UNEXPLAINED_PASS` covers only an ignored-only fix. `gate attest`
+  never runs them: it checks out git objects only.
 - **The proof inherits its environment.** The hook refuses a changed prove command; it cannot see a
   variable set outside that command, or a script that runs the proof for the agent.
 - **Snapshots add git objects.** Every snapshot (the hooks, `gate prove`, `gate verify`, `gate signal`)
@@ -25,6 +26,10 @@ first few; this is the full list. The known bypasses, each kept as a `todo` test
   after its expiry: a lock older than that can lose its base tree, and the gate index can point at
   pruned objects of uncommitted files. Both end in GATE_ERROR, never in PROVEN.
 - **Hooks trust git's stat cache**: an edit made while a snapshot is hashing can be missed; `gate verify` re-hashes all.
+  Where git says the disk ignores case (`core.ignorecase`, macOS and Windows), each `Stop` and `gate prove` also
+  lists every folder that holds a tracked file once, so a case-only rename rebuilds the snapshot. That check was
+  tested here with a simulated listing and runs for real only on the macOS and Windows CI runners; its cost on a
+  large repo was not measured.
 - **One lock per worktree**, stored in that worktree's git dir under `gate/`. Two sessions in one
   worktree share it and its count of blocked stops.
 - **The pre-approved prove rule is an exact path.** Move the clone and run `gate hooks --write` again. An

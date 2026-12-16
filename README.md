@@ -56,12 +56,11 @@ script file) is invisible to it. The authority is the Stop check, which hashes e
 
 ### Known bypasses
 
-Each is a real assertion kept as a `todo` test until it is closed. All three are outside what the
-hooks' hash sees (`gate verify` sees the case rename).
+Each is a real assertion kept as a `todo` test while the hooks miss it. Both are closed in `gate attest`, which runs the proof from git objects in a clean folder with a short environment (`test/bypass.test.js`), and both stay open on the agent's machine: the agent is the same OS user and owns its environment and ignored files, and Gate stays a tripwire, not a sandbox.
+A third, a rename that only changes letter case on macOS or Windows, is closed at Stop: a reused index name the disk lacks but for case rebuilds the snapshot.
 
 - `known bypass: an environment variable the proof inherits`
 - `known bypass: a fix in a gitignored file plus any tracked in-scope change`
-- `known bypass: a rename that only changes letter case (case-insensitive file systems)`
 
 ## Quickstart
 
@@ -180,7 +179,7 @@ The full list is in [docs/limits.md](docs/limits.md). The ones to know first:
 - **PROVEN means the proof exited 0 on the stopped tree**, not that the proof is good or exercises
   the change, and a lock taken green proves no fix at all.
 - **A lock lasts until `gate unlock`**, across tasks; each PROVEN names the objective it proves.
-- **Gitignored files and the proof's environment are invisible** to the tree hash.
+- **Gitignored files and the proof's environment are invisible** to the hooks' tree hash (`gate attest` runs without both).
 - **A Stop hook that times out lets the stop through**; `gate hooks` sets a 60 s Stop timeout. PreToolUse
   fails closed: `gate hooks` sets `"onFailure": "block"` there, so a hook that times out or dies blocks the
   call; a check that throws inside the hook exits 0, and the call runs.

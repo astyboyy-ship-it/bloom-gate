@@ -19,6 +19,7 @@ const FINDINGS = {
   SUPPRESSION_ADDED: 'a file gained a type, lint or coverage suppression: @ts-ignore, eslint-disable, noqa',
   EXCEPTION_SWALLOWED: 'a file gained an empty catch, a catch that returns nothing, or except: pass',
   CHECKS_RELAXED: 'a type-checker config turned strictness flags off',
+  CASE_COLLISION: 'two paths of the clean tree differ only in letter case, so a case-insensitive checkout keeps one',
 };
 
 const SNAPSHOT = /\.snap$|(^|\/)__snapshots__\//;
@@ -184,6 +185,10 @@ function analyze(changes, protect) {
   return out;
 }
 
+// Paths of one tree that differ only in letter case: on macOS or Windows a checkout writes both to one file, so the
+// copy that runs depends on the order git writes them, not on what was put back.
+const caseCollisions = (paths, first = new Map()) =>
+  paths.flatMap((p) => (first.has(p.toLowerCase()) ? [{ code: 'CASE_COLLISION', file: p, detail: `same name as ${first.get(p.toLowerCase())} but for case` }] : (first.set(p.toLowerCase(), p), [])));
 const isProtectedName = (f) => testLike(f) || RUNNER_FILE.test(f) || SNAPSHOT.test(f);
 
 // The last test summary a run printed, in a format this knows: node --test (TAP or spec), jest,
@@ -241,4 +246,4 @@ function coverage(output) {
   return null;
 }
 
-module.exports = { FINDINGS, RUNNER_KEYS, SNAPSHOT, analyze, isProtectedName, summary, coverage, stripComments };
+module.exports = { FINDINGS, RUNNER_KEYS, SNAPSHOT, analyze, caseCollisions, isProtectedName, summary, coverage, stripComments };

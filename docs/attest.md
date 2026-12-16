@@ -58,6 +58,7 @@ gate audit --base main                      # past commits on this branch, read,
 | `SUPPRESSION_ADDED` | a file gained a type, lint or coverage suppression | SUPPRESSION_ADDED: @ts-ignore, eslint-disable, noqa and coverage ignores added anywhere |
 | `EXCEPTION_SWALLOWED` | a file gained an empty catch, a catch that returns nothing, or `except: pass` | EXCEPTION_SWALLOWED: empty catch, .catch(() => {}) and except: pass added anywhere |
 | `CHECKS_RELAXED` | a type-checker config turned strictness flags off | CHECKS_RELAXED: tsconfig strict flags turned off |
+| `CASE_COLLISION` | two paths of the clean tree differ only in letter case, so a case-insensitive checkout keeps one | CASE_COLLISION: a file beside a protected one whose name differs only in case is reported, and is never PROVEN unnamed |
 | `PROOF_FAILED` | the proof exited non-zero, was killed, or never ran in the clean tree | attest: weakened assertions with broken code are UNPROVEN, because the base tests run in the clean tree |
 | `TIMED_OUT` | a run outlived `--timeout` and was killed with its process tree | TIMED_OUT: a proof that outlives --timeout is killed with its whole process tree |
 | `SETUP_FAILED` | the `--setup` command failed, so the proof did not run | SETUP_FAILED: a failing --setup stops the clean run before the proof |
@@ -71,7 +72,7 @@ gate audit --base main                      # past commits on this branch, read,
 | `BOUNDARY_NOT_RECHECKED` | `--black-box`: the chained proof is a lock never re-checked against the counterparty after the work | BOUNDARY_NOT_RECHECKED and INTENT_MISMATCH come from the recorded chain: a lock never re-checked, or locked to another intent |
 | `INTENT_MISMATCH` | `--black-box`: the boundary is locked to another intent than the one given | BOUNDARY_NOT_RECHECKED and INTENT_MISMATCH come from the recorded chain: a lock never re-checked, or locked to another intent |
 
-Only the first twelve (the findings) can be accepted. Coverage is compared only when the proof command
+Only the first thirteen (the findings) can be accepted. Coverage is compared only when the proof command
 prints a total (for example `node --test --experimental-test-coverage`).
 
 ## The attestation
@@ -181,6 +182,21 @@ The boundary proof shows that the counterparty's declared tools were locked and 
 ran. It does not show what was called between the lock and the re-check: that is a runtime's per-call record.
 The whole chain runs end to end in Bloom Scout's demos; the clone commands are in its
 [TESTING.md](https://github.com/astyboyy-ship-it/bloom-scout/blob/main/TESTING.md).
+
+## The hooks' known bypasses, closed here
+
+The hooks judge the agent's own disk with the agent's own environment, so two bypasses stay open there (the `todo`
+tests the README lists). Attest closes both, and `test/bypass.test.js` shows each one still working where the
+protection is absent:
+
+- **An environment variable the proof inherits** (`NODE_OPTIONS=--require ...` that ends the runner with exit 0)
+  never reaches the clean run unless named with `--env`, and the attestation lists every name it passed.
+- **A fix in a gitignored file** is in no git tree, so the clean folder does not have it.
+- **A rename that only changes letter case** is judged by the names git stores, and a path that differs from
+  another of the clean tree only in case is `CASE_COLLISION`, since a macOS or Windows checkout would keep one.
+
+That makes attest the authority, as long as it runs where the agent cannot write (a CI job). It is still a
+controlled run, not a sandbox.
 
 ## Limits
 

@@ -782,8 +782,12 @@ test('gate verify re-hashes from scratch, so it sees a rename that only changes 
   assert.match(v.stdout, /NOT PROVEN: .*STALE_PROOF/);
 });
 
-test('known bypass: a rename that only changes letter case (case-insensitive file systems)', { todo: 'documented limit' }, () => {
-  assert.equal(hook(caseRename(), 'stop').status, 2);
+// Was a known bypass on case-insensitive disks: a reused index kept the old name. Stop now rebuilds the snapshot
+// when an index name is not on the disk in that letter case (src/snapshot.js misnamed; unit test in bypass.test.js).
+test('closed at Stop: a rename that only changes letter case is STALE_PROOF on every file system', () => {
+  const s = hook(caseRename(), 'stop');
+  assert.equal(s.status, 2);
+  assert.match(s.stderr, /STALE_PROOF/);
 });
 
 test('a same-size edit made right after a proof, in the same second, is still seen at Stop', () => {

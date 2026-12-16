@@ -11,7 +11,7 @@ const C = require('./clean');
 const A = require('./attest');
 const CH = require('./chain');
 const PQ = require('./pqkeys');
-const { FINDINGS, analyze, isProtectedName, summary, coverage } = require('./integrity');
+const { FINDINGS, analyze, caseCollisions, isProtectedName, summary, coverage } = require('./integrity');
 const { proofFiles } = require('./spec');
 const { initState, classify, BUILT_IN_FORBIDDEN } = require('./decide');
 const { effective } = require('./rules');
@@ -117,8 +117,8 @@ async function attest(argv, r, readLock) {
   const protect = protector(r, B, prove, lock, led.rules, extra);
   for (const p of kept)
     if (!B.has(p) || !protect(p) || !list.some((c) => c.path === p)) throw new GateError(`--keep ${p}: not a protected base file this change touched`);
-  const integrity = analyze(list, protect);
   const restore = C.restoreList(r, B, T, (p) => protect(p) && !kept.includes(p));
+  const integrity = [...analyze(list, protect), ...caseCollisions([...new Set([...T.keys(), ...restore.map((e) => e.path)])].sort())];
   const runTree = C.compose(r, target.tree, restore);
   const env = C.cleanEnv(f.env || []);
   const o = { prove, setup: last(f, 'setup', null), env: env.env, timeoutMs: timeout * 1000, echo: !f.quiet };

@@ -73,8 +73,9 @@ function cleanStale(gateDir) {
 // unreachable, and git gc prunes them. Only an index the gate built is reused: the user's own
 // .git/index can carry "assume unchanged" and sparse-checkout marks that would hide edits, so
 // without a gate index 'shared' builds one from scratch.
-function snapshot(r, mode) {
+function build(r, mode) {
   const shared = path.join(r.gateDir, 'index');
+  let drift = false;
   if (mode !== 'fresh') {
     fs.mkdirSync(r.gateDir, { recursive: true });
     cleanStale(r.gateDir);
@@ -83,8 +84,9 @@ function snapshot(r, mode) {
     mode === 'fresh'
       ? path.join(os.tmpdir(), `bloom-gate-${process.pid}-${Date.now()}.index`)
       : path.join(r.gateDir, `index-${process.pid}`);
+  const reused = mode === 'shared' && fs.existsSync(shared);
   try {
-    if (mode === 'shared' && fs.existsSync(shared)) {
+    if (reused) {
       // git re-reads a file whose mtime is not older than the index. A copy stamped "now" (macOS,
       // Linux) would make it trust old stats and miss a same-size edit made in the same second.
       const sec = Math.floor(fs.statSync(shared).mtimeMs / 1000); // whole seconds: never rounds later
@@ -104,13 +106,42 @@ function snapshot(r, mode) {
       const lit = { ...env, GIT_LITERAL_PATHSPECS: '1' };
       must(git(r, ['rm', '--cached', '-q', '--ignore-unmatch', '--pathspec-from-file=-', '--pathspec-file-nul'], lit, ignored), 'rm');
     }
+    // A reused index can keep a name the disk no longer has but for letter case (see misnamed); only a fresh
+    // index takes names from the disk, so then the snapshot is rebuilt from scratch.
+    drift = reused && ignoresCase(r) && misnamed(must(git(r, ['ls-files', '-z'], env), 'ls-files').split('\0').filter(Boolean), listDir(r)).length > 0;
+    if (drift) return null;
     const id = must(git(r, ['write-tree'], env), 'write-tree').trim();
     if (mode !== 'fresh') retry(() => fs.renameSync(idx, shared));
     return { id, blind };
   } finally {
     fs.rmSync(idx, { force: true });
+    if (drift) fs.rmSync(shared, { force: true });
   }
 }
+// A shared snapshot that found a misnamed path (null) is built again from scratch.
+const snapshot = (r, mode) => build(r, mode) || build(r, 'rebuild');
+
+// Index paths whose letter case no longer matches the disk. On a case-insensitive disk (macOS, Windows) git finds
+// a file renamed from src/a.js to src/A.js under its old name and keeps the old name in a reused index, so a
+// case-only rename would leave the tree hash unchanged and a stale proof would still match. list(dir) gives the
+// names in a folder ('' is the root); each folder is read once. Names are compared in NFC, as git stores them.
+function misnamed(paths, list) {
+  const seen = new Map();
+  const has = (dir, name) => {
+    if (!seen.has(dir)) {
+      let names = [];
+      try {
+        names = list(dir);
+      } catch {} // gone: every path under it is misnamed, and the rebuild drops it
+      seen.set(dir, new Set(names.map((n) => n.normalize('NFC'))));
+    }
+    return seen.get(dir).has(name.normalize('NFC'));
+  };
+  return paths.filter((p) => !p.split('/').every((part, i, all) => has(all.slice(0, i).join('/'), part)));
+}
+const listDir = (r) => (dir) => fs.readdirSync(path.join(r.root, dir));
+// Only where git treats the disk as case-insensitive (core.ignorecase, set by git init on macOS and Windows).
+const ignoresCase = (r) => git(r, ['config', '--bool', 'core.ignorecase']).stdout.trim() === 'true';
 
 // Every file git would hash, by name and without hashing anything: tracked or not, never ignored,
 // never one deleted from disk. Read-only: it uses the user's index and does not write it.
@@ -135,4 +166,4 @@ function runProof(r, cmd) {
   return Number.isInteger(res.status) ? res.status : 1;
 }
 
-module.exports = { findRepo, git, must, snapshot, listFiles, diff, treeOf, runProof };
+module.exports = { findRepo, git, must, snapshot, misnamed, listFiles, diff, treeOf, runProof };
