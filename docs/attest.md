@@ -94,6 +94,20 @@ the clone's own key in `.git/gate/attest/` signs, and the attestation says it is
 process of this OS user can read it, so it shows the file is unchanged since this machine signed it,
 not who ran it.
 
+**Post-quantum cosignature.** Every attestation names its signature algorithms (`algs`) and the code that judged
+it (`checker`), inside the signed body. `gate attest --pq ML-DSA-65` makes this clone's post-quantum key beside its
+Ed25519 one (`local-ed25519.pq.pem`, mode 0600) and prints its pin, `ML-DSA-65:<public key>`; from then on every
+local attestation also carries an ML-DSA signature, and a runtime that cannot read the key refuses to sign rather
+than sign Ed25519 alone. `--pq-key pq.pem` adds the cosignature from a key file to any signer (`--key`,
+`--sign-cmd` or the local key; the algorithm is read from the key). ML-DSA and SLH-DSA need Node 24.7 or later on
+OpenSSL 3.5; an older runtime refuses `--pq` with a clear error and writes nothing. `gate verify --trust "$PUB"
+--trust-pq ML-DSA-65:<key>` pins the signer's post-quantum key (with several `--trust` keys, write
+`<ed25519 key>=ML-DSA-65:<key>`): an attestation from that signer without the pinned key's good signature is
+refused as a downgrade, and one carrying an algorithm the runtime cannot check is refused, never half-checked.
+`--boundary-trust-pq` pins a Boundary signer the same way; the black-box attestation records that pin in
+`chain.boundary.signer_pq`, and `gate verify --boundary` holds the proof to it. Older attestations, without `algs`,
+verify as before when no pin is given.
+
 **`gate verify <file>`** needs no repository unless given `--for` or `--worktree`, and makes no network call. It checks the shape, the
 digest, the signature, recomputes the verdict from the recorded facts (a signed PROVEN whose own runs
 failed does not verify), and checks the signer against `--trust` keys; with none, only this clone's

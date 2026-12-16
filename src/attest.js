@@ -11,6 +11,7 @@ const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { FINDINGS } = require('./integrity');
 const { GateError } = require('./util');
+const AG = require('./agility');
 
 const SCHEMA = 'bloom-gate-attestation/1';
 const DOMAIN = 'BLOOM-GATE-ATTESTATION-v1';
@@ -129,7 +130,7 @@ function shapeProblems(d) {
     const c = obj(d.chain) ? d.chain : {};
     const b = obj(c.boundary) ? c.boundary : {};
     need(H64.test(c.intent_hash) && c.final_tree === (obj(s.target) ? s.target.tree : undefined), 'chain.intent_hash or chain.final_tree');
-    need(H64.test(b.digest) && KEY.test(b.signer) && ['PASS', 'BLOCKED'].includes(b.gate) && H64.test(b.intent_hash) && (b.baseline_digest === null || H64.test(b.baseline_digest)), 'chain.boundary');
+    need(H64.test(b.digest) && KEY.test(b.signer) && ['PASS', 'BLOCKED'].includes(b.gate) && H64.test(b.intent_hash) && (b.baseline_digest === null || H64.test(b.baseline_digest)) && (b.signer_pq === undefined || AG.isPinText(b.signer_pq)), 'chain.boundary');
     need(canonical(d.inspection) === canonical(INSPECTION), 'inspection (a black-box attestation carries exactly the zero-thought-deterministic statement)');
   }
   need(H64.test(d.digest) && SIG.test(d.signature), 'digest or signature');
@@ -194,13 +195,17 @@ function commandSigner(cmd, publicKey) {
   return { kind: 'external', label: 'external signer (--sign-cmd)', public_key: publicKey, sign };
 }
 
-// Signs body (everything but signer, digest and signature) and checks the signature before returning.
+// Signs body (everything but signer, digest and signature) and checks the signature before returning. The body
+// also names its signature algorithms (algs, and a cosigner's key when the signer has one) and the code that
+// judged it (checker), so the digest and the signature cover both (src/agility.js).
 function seal(body, signer) {
-  const doc = { ...body, signer: { kind: signer.kind, label: signer.label, public_key: signer.public_key } };
+  const doc = { ...body, signer: { kind: signer.kind, label: signer.label, public_key: signer.public_key }, ...AG.algFields(signer), checker: AG.checkerOf() };
   const digest = sha256(canonical(doc));
   const signature = signer.sign(message(digest));
-  if (!verifySignature(doc.signer.public_key, digest, signature)) throw new GateError('the signature does not verify under the signer key; nothing was written');
-  return { ...doc, digest, signature };
+  const sealed = { ...doc, digest, signature, ...AG.cosign(signer, DOMAIN, digest) };
+  if (!verifySignature(doc.signer.public_key, digest, signature) || AG.agilityProblems(sealed, DOMAIN, digest).length)
+    throw new GateError('the signature does not verify under the signer key; nothing was written');
+  return sealed;
 }
 
 // Offline check: shape, digest, signature, the verdict recomputed from the facts, and the signer
@@ -209,13 +214,17 @@ function check(doc, o = {}) {
   const problems = shapeProblems(doc);
   const notes = [];
   if (problems.length) return { problems, notes };
-  const { digest, signature, ...body } = doc;
+  // cosignatures sit beside the signature, outside the digest; an older attestation has none and no algs.
+  const { digest, signature, cosignatures: _cosignatures, ...body } = doc;
+  // A pinned signer (o.pins from --trust-pq, or this clone's own pin) must carry its post-quantum signature.
+  const key = doc.signer.public_key;
+  const pin = (o.trust && o.trust.length ? o.pins && o.pins.get(key) : o.local && key === o.local && o.localPin) || null;
   if (sha256(canonical(body)) !== digest) problems.push('the digest does not match the contents: edited after signing');
   else if (!verifySignature(doc.signer.public_key, digest, signature)) problems.push('the signature does not verify under the signer key');
+  else problems.push(...AG.agilityProblems(doc, DOMAIN, digest, 'optional', pin));
   const v = verdictOf(doc);
   if (v.verdict !== doc.verdict || canonical(v.reasons) !== canonical(doc.reasons))
     problems.push(`the recorded verdict does not follow from the recorded facts, which give ${v.verdict}${v.reasons.length ? `: ${v.reasons.join(', ')}` : ''}`);
-  const key = doc.signer.public_key;
   if (o.trust && o.trust.length) {
     if (!o.trust.includes(key)) problems.push('signed by a key that is not in --trust');
   } else if (o.local && key === o.local) notes.push("trusted as this clone's local key, since no --trust was given");
