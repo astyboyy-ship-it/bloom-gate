@@ -10,6 +10,7 @@ const path = require('node:path');
 const C = require('./clean');
 const A = require('./attest');
 const CH = require('./chain');
+const PQ = require('./pqkeys');
 const { FINDINGS, analyze, isProtectedName, summary, coverage } = require('./integrity');
 const { proofFiles } = require('./spec');
 const { initState, classify, BUILT_IN_FORBIDDEN } = require('./decide');
@@ -19,7 +20,7 @@ const ledger = require('./ledger');
 const { GateError, flags, last, count } = require('./util');
 
 const VALUED = ['base', 'target', 'prove', 'setup', 'timeout', 'counts', 'accept', 'env', 'protect', 'out', 'key'];
-VALUED.push('keep', 'sign-cmd', 'signer-key', 'trust', 'for', 'range', 'max', 'boundary', 'boundary-trust', 'intent');
+VALUED.push('keep', 'sign-cmd', 'signer-key', 'trust', 'for', 'range', 'max', 'boundary', 'boundary-trust', 'intent', 'pq', 'pq-key', 'trust-pq', 'boundary-trust-pq');
 function parse(argv) {
   const f = flags(argv);
   for (const k of VALUED) if ((f[k] || []).includes(true)) throw new GateError(`--${k} needs a value`);
@@ -101,7 +102,7 @@ async function attest(argv, r, readLock) {
   const norm = (p) => p.replace(/\\/g, '/').replace(/^(\.\/)+/, '');
   const extra = (f.protect || []).map(norm);
   const kept = [...new Set((f.keep || []).map(norm))].sort(); // reviewed on purpose: the target's copy runs
-  const signer = f['sign-cmd'] ? A.commandSigner(last(f, 'sign-cmd'), last(f, 'signer-key')) : f.key ? A.fileSigner(last(f, 'key')) : A.localSigner(r.gateDir);
+  const signer = PQ.signer(f, r.gateDir, () => (f['sign-cmd'] ? A.commandSigner(last(f, 'sign-cmd'), last(f, 'signer-key')) : f.key ? A.fileSigner(last(f, 'key')) : A.localSigner(r.gateDir)));
   const chain = f['black-box'] ? CH.lock(f) : null; // checked before anything runs (src/chain.js)
 
   const base = { ref: f.base ? baseRef : 'lock base tree', ...C.resolve(r, baseRef) };
@@ -158,7 +159,7 @@ async function attest(argv, r, readLock) {
     `integrity:  ${integrity.length ? '' : 'nothing found'}`,
     ...integrity.map((x) => `  ${x.code}${accepted.includes(x.code) ? ' (accepted)' : ''} ${x.file}: ${x.detail}`),
     ...CH.lines(doc),
-    `signer:     ${signer.kind} ${signer.public_key}`,
+    ...PQ.signerLines(signer),
     `verdict:    ${doc.verdict}${doc.reasons.length ? `: ${doc.reasons.join(', ')}` : ''}`,
     `written:    ${out}`,
   ]);
@@ -178,7 +179,7 @@ function verifyFile(file, argv) {
   try {
     repo = findRepo(process.cwd());
   } catch {}
-  const res = A.check(doc, { trust: CH.trusted(f), local: repo ? A.localPublic(repo.gateDir) : null });
+  const res = A.check(doc, PQ.trustOpts(f, CH.trusted(f), repo ? repo.gateDir : null));
   CH.recheck(doc, f, repo, res.problems); // --intent, --boundary (CHAIN_BROKEN) and --worktree (STALE_PROOF)
   if (f.for) {
     if (!repo) throw new GateError('--for needs a git repository');
@@ -220,7 +221,7 @@ function audit(argv, r, readLock) {
       docs.set(d.subject.target.tree, [...(docs.get(d.subject.target.tree) || []), d]);
     } catch {} // unreadable: not an attestation of anything
   }
-  const opts = { trust: CH.trusted(f), local: A.localPublic(r.gateDir) };
+  const opts = PQ.trustOpts(f, CH.trusted(f), r.gateDir);
   const rows = res.stdout.split('\n').filter(Boolean).map((c) => {
     const tree = C.resolve(r, c).tree;
     const parent = C.nofetch(r, ['rev-parse', '--verify', '--quiet', `${c}^`]);

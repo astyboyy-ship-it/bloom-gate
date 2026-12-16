@@ -13,8 +13,9 @@
 //   gate hooks [--write]  print the Claude Code settings block for this install, or merge it into
 //                         this repo's .claude/settings.local.json (humans only; src/adopt.js)
 //   gate rule add|drop|list   standing rules that hold in every session (src/ledger.js)
-//   gate attest [--base ref] [--target ref]   judge a change from a clean tree; signed attestation
-//   gate verify <attestation> [--trust key]   check one offline;  gate audit   read past commits
+//   gate attest [--base ref] [--target ref] [--pq ALG | --pq-key pq.pem]   judge a change from a clean tree;
+//                         signed attestation, with a post-quantum cosignature when given a PQ key (src/pqkeys.js)
+//   gate verify <attestation> [--trust key [--trust-pq ALG:key]]   check one offline;  gate audit   read past commits
 //                         (src/attestcmd.js)
 // Runtime state: <git dir>/gate/ (lock.json, rules.jsonl, log.jsonl, index, archive/).
 const fs = require('node:fs');

@@ -9,6 +9,8 @@
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const A = require('./attest');
+const AG = require('./agility');
+const PQ = require('./pqkeys');
 const { snapshot } = require('./snapshot');
 const { GateError, last } = require('./util');
 
@@ -57,12 +59,16 @@ function boundarySignature(publicKey, digest, signature) {
 
 // What a bloom-boundary proof states, once its digest and its Ed25519 signature under bloom-boundary's own
 // domain hold: who signed it, its gate result, the intent it is locked to, and the lock it was re-checked against.
-function boundaryFacts(doc) {
+// `pins` maps a Boundary signer's Ed25519 key to its post-quantum pin: a pinned signer's proof must carry it.
+function boundaryFacts(doc, pins = null) {
   if (!obj(doc) || doc.schema !== BOUNDARY_SCHEMA) return { problem: `it is not a ${BOUNDARY_SCHEMA} file (bloom-boundary packet writes one)` };
-  const { digest, signature, ...body } = doc;
+  // cosignatures (src/agility.js) sit beside the signature, outside the digest; older proofs carry none.
+  const { digest, signature, cosignatures: _cosignatures, ...body } = doc;
   if (!H64.test(String(digest)) || sha256(A.canonical(body)) !== digest) return { problem: 'its content does not match its digest (edited after it was signed)' };
   const signer = obj(doc.signer) ? doc.signer.public_key : null;
   if (!A.KEY.test(String(signer)) || !boundarySignature(signer, digest, signature)) return { problem: "its signature does not verify under its signer key and bloom-boundary's domain" };
+  const agility = AG.agilityProblems(doc, BOUNDARY_DOMAIN, digest, 'optional', (pins && pins.get(signer)) || null);
+  if (agility.length) return { problem: agility.join('; ') };
   const intent = obj(doc.intent) && H64.test(String(doc.intent.hash)) ? doc.intent.hash : null;
   const baseline = obj(doc.drift) && H64.test(String(doc.drift.baseline_digest)) ? doc.drift.baseline_digest : null;
   return { facts: { digest, signer, gate: obj(doc.gate) && doc.gate.result === 'PASS' ? 'PASS' : 'BLOCKED', intent_hash: intent, baseline_digest: baseline } };
@@ -75,13 +81,16 @@ function lock(f) {
   const missing = ['boundary', 'boundary-trust', 'intent'].filter((k) => !f[k]);
   if (missing.length) throw new GateError(`--black-box needs ${missing.map((k) => `--${k}`).join(', ')}: the bloom-boundary proof, its signer's public key, and the qualified intent`);
   const trust = trusted(f, 'boundary-trust');
+  const pins = PQ.pins(f, 'boundary-trust-pq', trust, '--boundary-trust');
   const intent = intentHash(readJson(f, 'intent'));
   if (intent.problem) throw new GateError(`--intent: ${intent.problem}`);
-  const b = boundaryFacts(readJson(f, 'boundary'));
+  const b = boundaryFacts(readJson(f, 'boundary'), pins);
   if (b.problem) throw new GateError(`--boundary: ${b.problem}`);
   if (!trust.includes(b.facts.signer)) throw new GateError('--boundary: signed by a key that is not in --boundary-trust');
   if (!b.facts.intent_hash) throw new GateError('--boundary: the proof is not locked to an intent (bloom-boundary packet --intent)');
-  return { intent_hash: intent.hash, boundary: b.facts };
+  // The attestation is the signed parent that names the Boundary signer, so it also carries that signer's pin.
+  const pin = pins.get(b.facts.signer);
+  return { intent_hash: intent.hash, boundary: { ...b.facts, ...(pin && { signer_pq: AG.pinText(pin) }) } };
 }
 
 // gate verify: the chain against the files given (each optional), then STALE_PROOF against the working tree.
@@ -94,7 +103,8 @@ function recheck(doc, f, repo, problems) {
     else if (i.hash !== c.intent_hash) problems.push(`CHAIN_BROKEN: the --intent record hashes to ${short(i.hash)}, but the attestation chains intent ${short(c.intent_hash)}`);
   }
   if (c && f.boundary) {
-    const b = boundaryFacts(readJson(f, 'boundary'));
+    const pq = obj(c.boundary) && AG.isPinText(c.boundary.signer_pq) ? new Map([[c.boundary.signer, AG.parsePin(c.boundary.signer_pq)]]) : null;
+    const b = boundaryFacts(readJson(f, 'boundary'), pq); // held to the pin the attestation carries, if any
     if (b.problem) problems.push(`CHAIN_BROKEN: the --boundary proof: ${b.problem}`);
     else if (b.facts.digest !== c.boundary.digest) problems.push(`CHAIN_BROKEN: the --boundary proof is ${short(b.facts.digest)}, but the attestation chains boundary ${short(c.boundary.digest)}`);
   }
