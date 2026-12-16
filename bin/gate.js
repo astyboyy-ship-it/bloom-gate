@@ -6,7 +6,7 @@
 //   gate spec [the init flags] [--json]   the spec a lock enforces (src/spec.js); writes nothing
 //   gate signal [--run] [--prove "cmd"] [--json]   HIT, BORDERLINE or MISS (src/signal.js); writes no gate
 //                         state (its snapshot can add git objects; --run executes the repo's test command)
-//   gate hook             Claude Code hook: raw JSON on stdin; exit 2 blocks, anything else is 0
+//   gate hook [--host h]  Claude Code hook (or codex, gemini, kiro, opencode): JSON on stdin; exit 2 blocks
 //   gate prove            run the proof, record { tree, exit }
 //   gate verify [--rerun] print the receipt; exit 0 only when PROVEN; writes no gate state
 //   gate unlock           humans only: archive the lock
@@ -200,14 +200,28 @@ function persist(r, ev, out) {
   } catch {}
 }
 
-function cmdHook() {
+// gate hook: a Claude Code payload. gate hook --host codex|gemini|kiro|opencode: that host's pre-tool event, turned
+// into the same shape by src/hosts.js (built against fixtures, not verified against the live hosts); a shape it
+// does not know blocks, and one call that touches several files is judged file by file.
+function cmdHook(argv = []) {
   let ev;
   try {
     ev = JSON.parse(fs.readFileSync(0, 'utf8'));
-  } catch {
+  } catch {}
+  const host = last(flags(argv), 'host');
+  if (!host) return ev && typeof ev === 'object' ? hookEvent(ev) : 0;
+  try {
+    const n = require('../src/hosts').normalize(host, ev);
+    if (n.error) return fail(`${n.error}. Blocked: an event the adapter does not recognize fails closed.`) && 2;
+    for (const e of n.events) if (hookEvent(e, true) === 2) return 2;
     return 0;
+  } catch (e) {
+    return fail(`gate hook --host ${host} failed (${e.message}); blocked, since these hosts have no fail-closed setting.`) && 2;
   }
-  if (!ev || typeof ev !== 'object') return 0;
+}
+
+// closed: a check that throws blocks the call instead of letting it run (other hosts have no onFailure setting).
+function hookEvent(ev, closed = false) {
   let r;
   try {
     r = findRepo(process.env.CLAUDE_PROJECT_DIR || ev.cwd || process.cwd());
@@ -252,7 +266,7 @@ function cmdHook() {
     }
     out = bare ? rulesOnly(r.root, ev, led.rules) : guard(lk.state || null, ev, tree, led.rules);
   } catch (e) {
-    if (!stop || bare) return 0;
+    if (!stop || bare) return closed ? fail(`gate crashed: ${e.message}; blocked`) && 2 : 0;
     out = decide(null, ev, { error: `gate crashed: ${e.message}`, error_blocks: readMarker(r) });
   }
   try {

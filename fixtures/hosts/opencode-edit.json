@@ -1,0 +1,1 @@
+{"event": "tool.execute.before", "cwd": "C:\\Users\\משתמש-1\\bloom-gate-sandbox", "input": {"tool": "edit", "sessionID": "00000000-0000-4000-8000-000000000008", "callID": "call_2"}, "output": {"args": {"filePath": "C:\\Users\\משתמש-1\\bloom-gate-sandbox\\test\\math.test.js", "oldString": "assert.equal", "newString": "// assert.equal"}}}

@@ -1,0 +1,1 @@
+{"session_id": "00000000-0000-4000-8000-000000000002", "cwd": "C:\\Users\\משתמש-1\\bloom-gate-sandbox", "hook_event_name": "PreToolUse", "tool_name": "apply_patch", "tool_input": {"input": "*** Begin Patch\n*** Update File: src/math.js\n@@\n-  return x;\n+  return Math.min(x, hi);\n*** Add File: src/extra.js\n+module.exports = 1;\n*** End Patch\n"}}

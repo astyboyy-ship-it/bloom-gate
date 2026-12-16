@@ -82,7 +82,7 @@ gate unlock                   # human only: archives the lock to .git/gate/archi
 | `gate init` | human only | runs the proof once and locks; refuses a proof that changes files, and a named risk (a proof that already passes is one) until `--accept CODE` |
 | `gate spec` | anyone | the spec of the live lock, or with init flags of the lock `gate init` would take; writes nothing |
 | `gate hooks` | human | prints the settings block for this install; `--write` merges it into this repo's `.claude/settings.local.json`, keeping everything else in it, and writes no other file |
-| `gate hook` | Claude Code | reads a hook payload on stdin; exit 2 blocks, anything else is exit 0 |
+| `gate hook` | Claude Code | reads a hook payload on stdin; exit 2 blocks, anything else is exit 0. `--host codex`, `gemini`, `kiro` or `opencode` reads that host's pre-tool event instead, built against fixtures, not verified against the live hosts ([docs/hosts.md](docs/hosts.md)) |
 | `gate prove` | agent | runs the proof, records `{ tree, exit }` |
 | `gate verify` | human | recomputes everything from a fresh index; writes no gate state. `gate verify <file>` checks an attestation offline |
 | `gate unlock` | human | refused inside a Claude Code session (`CLAUDECODE` is set) |
@@ -184,7 +184,7 @@ The full list is in [docs/limits.md](docs/limits.md). The ones to know first:
   fails closed: `gate hooks` sets `"onFailure": "block"` there, so a hook that times out or dies blocks the
   call; a check that throws inside the hook exits 0, and the call runs.
 - **The human/agent line is one environment variable** (`CLAUDECODE`), guarded by a tripwire.
-- **Claude Code only.** CI runs Linux, macOS and Windows; live runs were on Windows.
+- **Claude Code only, live.** Pre-tool adapters for Codex CLI, Gemini CLI, Kiro and OpenCode exist but were tested on fixtures only. CI runs Linux, macOS and Windows; live runs were on Windows.
 
 ## Development
 

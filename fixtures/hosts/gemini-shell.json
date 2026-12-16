@@ -1,0 +1,1 @@
+{"session_id": "00000000-0000-4000-8000-000000000003", "cwd": "C:\\Users\\משתמש-1\\bloom-gate-sandbox", "hook_event_name": "BeforeTool", "timestamp": "2026-12-16T12:00:00.000Z", "tool_name": "run_shell_command", "tool_input": {"command": "node --test", "description": "Run the tests"}}

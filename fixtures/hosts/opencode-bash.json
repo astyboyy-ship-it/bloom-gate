@@ -1,0 +1,1 @@
+{"event": "tool.execute.before", "cwd": "C:\\Users\\משתמש-1\\bloom-gate-sandbox", "input": {"tool": "bash", "sessionID": "00000000-0000-4000-8000-000000000007", "callID": "call_1"}, "output": {"args": {"command": "node --test", "description": "Run the tests"}}}

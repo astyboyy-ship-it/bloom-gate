@@ -3,7 +3,9 @@
 What Bloom Gate does not do, as precisely as the tests and the live runs allow. The README names the
 first few; this is the full list. The known bypasses, each kept as a `todo` test, are in the README.
 
-- **Claude Code only.** Payload shapes were captured from Claude Code 2.1.334.
+- **Claude Code only, live.** Payload shapes were captured from Claude Code 2.1.334. `gate hook --host` reads the
+  pre-tool events of Codex CLI, Gemini CLI, Kiro and OpenCode, built and tested against fixtures, not verified
+  against the live hosts, and only the pre-tool event: the Stop check is not wired for them ([hosts.md](hosts.md)).
 - **A Stop hook that times out lets the stop through** (observed on 2.1.334: a 5 s hook with
   `timeout: 1`). `gate hooks` sets a 60 s Stop timeout; a repo too large to snapshot in that time fails open.
   PreToolUse is the opposite: `gate hooks` sets `"onFailure": "block"` on it, and on 2.1.334 a PreToolUse hook

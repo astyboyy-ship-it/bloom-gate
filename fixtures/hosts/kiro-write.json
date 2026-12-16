@@ -1,0 +1,1 @@
+{"hook_event_name": "preToolUse", "cwd": "C:\\Users\\משתמש-1\\bloom-gate-sandbox", "tool_name": "fs_write", "tool_input": {"command": "str_replace", "path": "C:\\Users\\משתמש-1\\bloom-gate-sandbox\\src\\math.js", "old_str": "  return x;", "new_str": "  return Math.min(x, hi);"}}
