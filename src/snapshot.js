@@ -129,10 +129,12 @@ function misnamed(paths, list) {
   const seen = new Map();
   const has = (dir, name) => {
     if (!seen.has(dir)) {
-      let names = [];
+      let names;
       try {
         names = list(dir);
-      } catch {} // gone: every path under it is misnamed, and the rebuild drops it
+      } catch {
+        names = []; // gone: every path under it is misnamed, and the rebuild drops it
+      }
       seen.set(dir, new Set(names.map((n) => n.normalize('NFC'))));
     }
     return seen.get(dir).has(name.normalize('NFC'));

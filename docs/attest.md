@@ -119,6 +119,21 @@ ref's tree. Exit 0 only for an intact, trusted, PROVEN attestation.
 against its first parent, reports the findings, and matches any stored attestation to the commit's
 tree. It runs nothing and prints commit ids, codes, paths and counts, never a line of source.
 
+## On every pull request
+
+`.github/workflows/attest.yml` runs `gate attest --base origin/<base branch> --target HEAD` on each pull request
+(HEAD is the pull request merged into its base), then `gate verify` on the result, and keeps the attestation as a
+build artifact. It has `contents: read` only, uses no secrets, does not keep the checkout's credentials, and passes
+the base branch name through the environment rather than into the script. An UNPROVEN attestation fails the check.
+Two things to know:
+
+- **It signs with a key made in that runner**, so the attestation shows what the job found, not who ran it. A
+  repository that wants an attestation it can pin adds `--key` from a secret of its own (and with it, a narrower
+  trigger than `pull_request` from forks).
+- **The base's tests are what run.** A pull request that has to change a test on purpose (in this repository, a new
+  `src/` file also needs its name in `test/docs.test.js`) comes out UNPROVEN until a reviewer runs attest with
+  `--keep <that test file>`; the check is strict by design, and does not read a keep list from the pull request.
+
 ## In CI, with bloom-boundary
 
 `gate attest` judges what a change does to the code and its tests. bloom-boundary
@@ -195,8 +210,8 @@ protection is absent:
 - **A rename that only changes letter case** is judged by the names git stores, and a path that differs from
   another of the clean tree only in case is `CASE_COLLISION`, since a macOS or Windows checkout would keep one.
 
-That makes attest the authority, as long as it runs where the agent cannot write (a CI job). It is still a
-controlled run, not a sandbox.
+That makes attest the authority, as long as it runs where the agent cannot write (a CI job, such as
+`.github/workflows/attest.yml` below). It is still a controlled run, not a sandbox.
 
 ## Limits
 

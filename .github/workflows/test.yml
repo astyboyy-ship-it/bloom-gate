@@ -9,6 +9,10 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
         node: [20, 22, 24]
     runs-on: ${{ matrix.os }}
+    # macOS runs were cancelled near 15 minutes on Dec 14 and their logs were not kept, so the cause is unknown. This
+    # bound is a guess: a hung run now fails as a timeout after 30 minutes instead of running on, and a slow one has
+    # twice that time. It is not a verified fix.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -109,7 +109,7 @@ tree, so a weakened file of those is never the one that runs. It runs the proof 
 compares test counts with a run of the base: an implementation that ends the test process early exits
 0 and is still caught. It reads the diff for removed or tautological assertions, skips, `.only`,
 looser tolerances, suppressions and empty catches. It signs a `gate-attestation.json` that
-`gate verify <file> --trust <key>` checks offline. `gate audit` reads past commits the same way.
+`gate verify <file> --trust <key>` checks offline. `gate audit` reads past commits the same way. `.github/workflows/attest.yml` runs attest on every pull request, read-only and without secrets.
 `--black-box` chains three hashes into it: a counterparty intent record, the bloom-boundary proof
 locked to it, and the final tree. No input is a prompt, a transcript or model output, and `gate verify --worktree`
 says `STALE_PROOF` once a file changes. Codes, schema, signers and limits: [docs/attest.md](docs/attest.md).

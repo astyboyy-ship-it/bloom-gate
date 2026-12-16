@@ -1,0 +1,35 @@
+# Runs gate attest on every pull request: the change is judged from git objects in a clean folder, with the base
+# branch's tests, runner and proof files put back and a short environment, so the hooks' known bypasses (a variable
+# the proof inherits, a fix in a gitignored file, a case-only rename) are visible here. Exit 1 (a failed check) when
+# UNPROVEN. Read-only and secret-free on purpose: the attestation is signed by a key made in this runner, so it is a
+# check, not an identity; a repository that wants a signer it can pin adds --key from its own secret.
+name: attest
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  attest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # attest never fetches: the base branch must be here
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # HEAD is the pull request merged into its base; the base ref comes in through env, never into the script.
+      - name: gate attest
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: node bin/gate.js attest --base "origin/$BASE_REF" --target HEAD --out gate-attestation.json
+      - name: gate verify
+        run: node bin/gate.js verify gate-attestation.json --for HEAD
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-attestation
+          path: gate-attestation.json
+          if-no-files-found: ignore
