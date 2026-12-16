@@ -133,6 +133,13 @@ function shapeProblems(d) {
     need(H64.test(b.digest) && KEY.test(b.signer) && ['PASS', 'BLOCKED'].includes(b.gate) && H64.test(b.intent_hash) && (b.baseline_digest === null || H64.test(b.baseline_digest)) && (b.signer_pq === undefined || AG.isPinText(b.signer_pq)), 'chain.boundary');
     need(canonical(d.inspection) === canonical(INSPECTION), 'inspection (a black-box attestation carries exactly the zero-thought-deterministic statement)');
   }
+  if (d.hidden !== undefined) {
+    // gate attest --hidden (src/hidden.js): the bundle's hash and count, never its tests, and the mutation score.
+    const h = obj(d.hidden) ? d.hidden : {};
+    const m = h.mutation;
+    need(H64.test(h.sha256) && int(h.files) && h.files > 0 && h.dir === '.gate-hidden' && typeof h.committed === 'string' && typeof h.network === 'string', 'hidden');
+    need(m === null || (obj(m) && int(m.mutants) && int(m.killed) && m.killed <= m.mutants && Array.isArray(m.survived) && (m.score === null || (m.score >= 0 && m.score <= 1))), 'hidden.mutation');
+  }
   need(H64.test(d.digest) && SIG.test(d.signature), 'digest or signature');
   return p;
 }

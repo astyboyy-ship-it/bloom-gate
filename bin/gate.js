@@ -380,10 +380,11 @@ function cmdHooks(argv) {
 
 const cmdRule = (argv) => ledger.cmd(argv, mustRepo(), isAgent() ? 'agent' : 'human', log);
 const cmdAttest = (argv) => require('../src/attestcmd').attest(argv, mustRepo(), readLock);
-const cmdAudit = (argv) => require('../src/attestcmd').audit(argv, mustRepo(), readLock);
+const cmdAudit = (argv) => require('../src/audit').audit(argv, mustRepo(), readLock);
 const cmdClaim = (argv) => require('../src/claim').cmd(argv); // an attestation as a bloom-claim/1 claim (opt-in)
+const cmdHidden = (argv) => require('../src/hidden').cmd(argv); // the SHA-256 of a hidden test bundle
 
-const cmds = { init: cmdInit, spec: cmdSpec, hook: cmdHook, prove: cmdProve, verify: cmdVerify, unlock: cmdUnlock, hooks: cmdHooks, rule: cmdRule, signal: cmdSignal, attest: cmdAttest, audit: cmdAudit, claim: cmdClaim };
+const cmds = { init: cmdInit, spec: cmdSpec, hook: cmdHook, prove: cmdProve, verify: cmdVerify, unlock: cmdUnlock, hooks: cmdHooks, rule: cmdRule, signal: cmdSignal, attest: cmdAttest, audit: cmdAudit, claim: cmdClaim, hidden: cmdHidden };
 const [cmd, ...rest] = process.argv.slice(2);
 if (!cmds[cmd]) {
   process.stderr.write(`usage: gate ${Object.keys(cmds).join('|')}\n`);

@@ -11,6 +11,7 @@ const C = require('./clean');
 const A = require('./attest');
 const CH = require('./chain');
 const PQ = require('./pqkeys');
+const H = require('./hidden');
 const { FINDINGS, analyze, caseCollisions, isProtectedName, summary, coverage } = require('./integrity');
 const { proofFiles } = require('./spec');
 const { initState, classify, BUILT_IN_FORBIDDEN } = require('./decide');
@@ -21,6 +22,7 @@ const { GateError, flags, last, count } = require('./util');
 
 const VALUED = ['base', 'target', 'prove', 'setup', 'timeout', 'counts', 'accept', 'env', 'protect', 'out', 'key'];
 VALUED.push('keep', 'sign-cmd', 'signer-key', 'trust', 'for', 'range', 'max', 'boundary', 'boundary-trust', 'intent', 'pq', 'pq-key', 'trust-pq', 'boundary-trust-pq');
+VALUED.push('hidden', 'hidden-sha256', 'mutate', 'mutants'); // sealed hidden acceptance tests (src/hidden.js)
 function parse(argv) {
   const f = flags(argv);
   for (const k of VALUED) if ((f[k] || []).includes(true)) throw new GateError(`--${k} needs a value`);
@@ -49,6 +51,7 @@ function protector(r, B, prove, lock, rules, extra) {
 
 async function runIn(r, tree, o) {
   const dir = C.checkout(r, tree);
+  if (o.overlay) o.overlay(dir); // the hidden tests, when there are any
   // x: the last command's result. A failed setup is recorded with the proof never run (exit null).
   const record = (setupExit, x, ran) => ({
     tree,
@@ -66,7 +69,7 @@ async function runIn(r, tree, o) {
     const opts = { cwd: dir, env: o.env, timeoutMs: o.timeoutMs, echo: o.echo };
     const s = o.setup ? await C.run(o.setup, opts) : null;
     if (s && s.exit !== 0) return record(s.exit, s, false);
-    return record(s ? s.exit : null, await C.run(o.prove, opts), true);
+    return record(s ? s.exit : null, await C.run(o.run || o.prove, opts), true);
   } finally {
     C.remove(dir);
   }
@@ -100,12 +103,14 @@ async function attest(argv, r, readLock) {
   for (const c of accepted) if (!Object.hasOwn(FINDINGS, c)) throw new GateError(`--accept takes findings only: ${Object.keys(FINDINGS).join(', ')}; not ${c}`);
   for (const n of f.env || []) if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(n)) throw new GateError(`--env takes a variable name, not "${n}"`);
   const norm = (p) => p.replace(/\\/g, '/').replace(/^(\.\/)+/, '');
-  const extra = (f.protect || []).map(norm);
+  if ((f.mutate || f['no-network']) && !f.hidden) throw new GateError('--mutate and --no-network go with --hidden <dir>');
+  const extra = [...(f.protect || []).map(norm), ...(f.hidden ? [H.COMMIT_PATH] : [])];
   const kept = [...new Set((f.keep || []).map(norm))].sort(); // reviewed on purpose: the target's copy runs
   const signer = PQ.signer(f, r.gateDir, () => (f['sign-cmd'] ? A.commandSigner(last(f, 'sign-cmd'), last(f, 'signer-key')) : f.key ? A.fileSigner(last(f, 'key')) : A.localSigner(r.gateDir)));
   const chain = f['black-box'] ? CH.lock(f) : null; // checked before anything runs (src/chain.js)
 
   const base = { ref: f.base ? baseRef : 'lock base tree', ...C.resolve(r, baseRef) };
+  const hidden = H.load(r, f, base.tree); // checked against its committed hash before anything runs
   let target;
   if (f.target) target = { ref: last(f, 'target'), ...C.resolve(r, last(f, 'target')) };
   else {
@@ -121,12 +126,13 @@ async function attest(argv, r, readLock) {
   const integrity = [...analyze(list, protect), ...caseCollisions([...new Set([...T.keys(), ...restore.map((e) => e.path)])].sort())];
   const runTree = C.compose(r, target.tree, restore);
   const env = C.cleanEnv(f.env || []);
-  const o = { prove, setup: last(f, 'setup', null), env: env.env, timeoutMs: timeout * 1000, echo: !f.quiet };
+  const o = { prove, setup: last(f, 'setup', null), env: env.env, timeoutMs: timeout * 1000, echo: !f.quiet, ...(hidden && { overlay: hidden.overlay, run: hidden.wrap(prove) }) };
   const note = (what, tree) => o.echo && process.stderr.write(`bloom-gate attest: ${what} run, tree ${short(tree)}: ${prove}\n`);
   note('base', base.tree);
   const baseline = counts === 'on' ? await runIn(r, base.tree, o) : null;
   note('clean', runTree);
   const targetRun = await runIn(r, runTree, o);
+  const mutation = hidden ? await H.mutation(r, runTree, o, runIn, f) : null;
 
   const protectedPaths = [...B.keys()].filter(protect).sort();
   const body = {
@@ -142,6 +148,7 @@ async function attest(argv, r, readLock) {
     tool: { name: 'bloom-gate', version: require('../package.json').version, node: process.version, platform: process.platform },
     issued_at: new Date().toISOString(),
     ...(chain && { chain: { ...chain, final_tree: target.tree }, inspection: A.INSPECTION }),
+    ...(hidden && { hidden: H.record(hidden, mutation) }),
   };
   const doc = A.seal({ ...body, ...A.verdictOf(body) }, signer);
   const out = f.out ? path.resolve(last(f, 'out')) : path.join(r.gateDir, 'attestations', `gate-attestation-${target.tree.slice(0, 12)}.json`);
@@ -159,6 +166,7 @@ async function attest(argv, r, readLock) {
     `integrity:  ${integrity.length ? '' : 'nothing found'}`,
     ...integrity.map((x) => `  ${x.code}${accepted.includes(x.code) ? ' (accepted)' : ''} ${x.file}: ${x.detail}`),
     ...CH.lines(doc),
+    ...(doc.hidden ? [H.line(doc.hidden)] : []),
     ...PQ.signerLines(signer),
     `verdict:    ${doc.verdict}${doc.reasons.length ? `: ${doc.reasons.join(', ')}` : ''}`,
     `written:    ${out}`,
@@ -202,49 +210,4 @@ function verifyFile(file, argv) {
   return ok && doc.verdict === 'PROVEN' ? 0 : 1;
 }
 
-// Past commits, each against its first parent: findings only (nothing runs), plus any attestation
-// stored for that commit's tree. Prints commit ids, codes, paths and counts; never a line of source.
-function audit(argv, r, readLock) {
-  const f = parse(argv);
-  const lock = readLock(r).state || null;
-  const led = ledger.read(r);
-  const prove = last(f, 'prove', lock ? lock.prove : 'node --test');
-  const range = f.range ? last(f, 'range') : f.base ? `${last(f, 'base')}..HEAD` : 'HEAD';
-  if (range.startsWith('-')) throw new GateError(`not a range: "${range}"`);
-  const res = C.nofetch(r, ['rev-list', '--reverse', '--first-parent', '-n', String(count(f, 'max') ?? 50), range]);
-  if (res.status !== 0) throw new GateError(`git has no ${range} here; fetch it first (audit never fetches)`);
-  const docs = new Map();
-  const dir = path.join(r.gateDir, 'attestations');
-  for (const n of fs.existsSync(dir) ? fs.readdirSync(dir).filter((x) => x.endsWith('.json')) : []) {
-    try {
-      const d = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8'));
-      docs.set(d.subject.target.tree, [...(docs.get(d.subject.target.tree) || []), d]);
-    } catch {} // unreadable: not an attestation of anything
-  }
-  const opts = PQ.trustOpts(f, CH.trusted(f), r.gateDir);
-  const rows = res.stdout.split('\n').filter(Boolean).map((c) => {
-    const tree = C.resolve(r, c).tree;
-    const parent = C.nofetch(r, ['rev-parse', '--verify', '--quiet', `${c}^`]);
-    const ptree = parent.status === 0 ? C.resolve(r, parent.stdout.trim()).tree : C.emptyTree(r);
-    const { B, list } = C.changes(r, ptree, tree);
-    const findings = analyze(list, protector(r, B, prove, lock, led.rules, []));
-    const att = (docs.get(tree) || []).map((d) => (A.check(d, opts).problems.length ? 'INVALID' : d.verdict));
-    return { commit: c, tree, findings, attestations: att };
-  });
-  if (f.json) process.stdout.write(`${JSON.stringify(rows, null, 2)}\n`);
-  else
-    say([
-      ...rows.flatMap((x) => [
-        [
-          short(x.commit),
-          x.findings.length ? [...new Set(x.findings.map((y) => y.code))].join(', ') : 'no findings',
-          ...(x.attestations.length ? [`attested: ${x.attestations.join(', ')}`] : []),
-        ].join('  '),
-        ...x.findings.map((y) => `    ${y.code} ${y.file}: ${y.detail}`),
-      ]),
-      `${rows.length} commit(s), ${rows.filter((x) => x.findings.length).length} with findings; nothing was run`,
-    ]);
-  return rows.some((x) => x.findings.length) ? 1 : 0;
-}
-
-module.exports = { attest, verifyFile, audit };
+module.exports = { attest, verifyFile, parse, protector, short, say };
