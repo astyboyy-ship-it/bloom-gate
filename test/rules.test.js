@@ -402,7 +402,7 @@ test('2,000 random cases: rules never unblock a tool call and never turn a block
 });
 
 test('src/rules.js, src/shell.js and src/inline.js are pure: only each other and ./decide, no clock, env, process or randomness', () => {
-  for (const [file, want] of [['rules.js', ['./decide', './shell']], ['shell.js', ['./decide', './inline']], ['inline.js', []]]) {
+  for (const [file, want] of [['rules.js', ['./decide', './shell', './claimrule']], ['claimrule.js', ['./shell']], ['shell.js', ['./decide', './inline']], ['inline.js', []]]) {
     const src = fs.readFileSync(path.join(__dirname, '..', 'src', file), 'utf8');
     assert.deepEqual([...src.matchAll(/require\('([^']+)'\)/g)].map((m) => m[1]), want, file);
     assert.doesNotMatch(src, /\b(Date|process|Math\.random|setTimeout|fetch)\b/, file);

@@ -1,7 +1,7 @@
 'use strict';
 // A Gate attestation as a bloom-claim/1 claim, so a mandate or a payment condition elsewhere in Bloom can ask for
-// "tests pass on this exact tree" and get an answer it re-checks offline. Opt-in: nothing in the hooks or in
-// `gate attest` uses this file.
+// "tests pass on this exact tree" and get an answer it re-checks offline. Opt-in: `gate attest` never uses this
+// file, and the hooks use it only to check a `claim` standing rule (requirementCheck below), when one exists.
 //
 // The checker entry re-verifies the attestation embedded in the claim (claim.inputs.attestation) with the code that
 // wrote it (src/attest.js: shape, digest, Ed25519 signature, crypto-agility fields, and the verdict recomputed from
@@ -22,6 +22,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { spawnSync } = require('node:child_process');
 const A = require('./attest');
 const { GateError } = require('./util');
 
@@ -110,6 +111,33 @@ function verifyGateClaim(claim, { trusted, gateTrust } = {}) {
   return k.verifyClaim(claim, { checkers: k.registry(checker), context: gateTrust ? { gate_trust: gateTrust } : {}, trustedIssuers: trusted });
 }
 
+// The check of a `claim` standing rule (src/claimrule.js), for the hooks: null when the rule's claims file holds
+// claims, by an issuer in its trust list, that the kernel verifies ADMITTED and that meet every requirement; else
+// why not. Only Gate's own checker is registered, so a claim by any other checker is REJECTED here. Any error is a
+// reason, so a claim that cannot be checked blocks the command (fails closed).
+function requirementCheck(root) {
+  const headTree = () => {
+    const g = spawnSync('git', ['rev-parse', '--verify', 'HEAD^{tree}'], { cwd: root, encoding: 'utf8' });
+    if (g.status !== 0) throw new Error('HEAD has no tree');
+    return treeSubject(g.stdout.trim());
+  };
+  return (rule) => {
+    try {
+      const { need, claims, trust } = JSON.parse(rule.value);
+      const read = JSON.parse(fs.readFileSync(path.join(root, claims), 'utf8').replace(/^\uFEFF/, ''));
+      const k = K();
+      const opts = { checkers: k.registry(checker), context: { gate_trust: trust }, trustedIssuers: trust };
+      const verified = (Array.isArray(read) ? read : [read]).map((claim) => ({ claim, ...k.verifyClaim(claim, opts) }));
+      const head = need.some((q) => q.subject_sha256 === '$head') ? headTree() : null;
+      const m = k.meetsRequirements(need.map((q) => (q.subject_sha256 === '$head' ? { ...q, subject_sha256: head } : q)), verified);
+      const admitted = verified.filter((v) => v.status === 'ADMITTED').length;
+      return m.ok ? null : `${m.missing.map((x) => `${x.requirement.predicate}: ${x.reason}`).join('; ')} (${claims}: ${verified.length} claim(s), ${admitted} admitted)`;
+    } catch (e) {
+      return `the claim could not be checked (${e.code || e.message})`;
+    }
+  };
+}
+
 // gate claim <attestation.json> --key <Ed25519 PEM> [--out claim.json]: the claim, signed and re-verified.
 // gate claim --verify <claim.json> --trust <issuer key> [--gate-trust <attestation signer key>]: offline check.
 function cmd(argv) {
@@ -142,4 +170,4 @@ function cmd(argv) {
   return claim.verdict === 'ADMITTED' && res.status === 'ADMITTED' ? 0 : 1;
 }
 
-module.exports = { cmd, NAME, VERSION, PREDICATE, SUBJECT_KIND, JUDGES, checker, treeSubject, attestationToClaim, verifyGateClaim, kernel: K };
+module.exports = { cmd, requirementCheck, NAME, VERSION, PREDICATE, SUBJECT_KIND, JUDGES, checker, treeSubject, attestationToClaim, verifyGateClaim, kernel: K };

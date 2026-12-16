@@ -44,8 +44,8 @@ first few; this is the full list. The known bypasses, each kept as a `todo` test
 - **The human/agent line is one environment variable** (`CLAUDECODE`). Inside a session the hooks refuse
   `gate init`, `gate unlock` and commands that name `CLAUDECODE`, even before the first lock; they read
   the words of a command, so a script or an interpreter that hides those words is not seen.
-- **Standing rules are not shared**: the ledger is never committed. A `deny` rule has no `Stop` check
-  behind it.
+- **Standing rules are not shared**: the ledger is never committed. A `deny` or `claim` rule has no `Stop`
+  check behind it. A `claim` rule accepts only claims by Gate's own checker (`bloom.gate.attestation`).
 - Contents of nested repositories with commits are invisible; only their HEAD is hashed.
 - **`gate attest` is as trustworthy as where it runs and who signs.** Its findings read text, not a
   parse tree; its runs are controlled, not sandboxed; a local key is not an identity. The full list

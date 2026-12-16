@@ -264,7 +264,8 @@ function hookEvent(ev, closed = false) {
       }
       if (tree.error) tree.error_blocks = readMarker(r);
     }
-    out = bare ? rulesOnly(r.root, ev, led.rules) : guard(lk.state || null, ev, tree, led.rules);
+    const need = (rule) => require('../src/claim').requirementCheck(r.root)(rule); // a claim rule's check, loaded on match
+    out = bare ? rulesOnly(r.root, ev, led.rules, need) : guard(lk.state || null, ev, tree, led.rules, need);
   } catch (e) {
     if (!stop || bare) return closed ? fail(`gate crashed: ${e.message}; blocked`) && 2 : 0;
     out = decide(null, ev, { error: `gate crashed: ${e.message}`, error_blocks: readMarker(r) });

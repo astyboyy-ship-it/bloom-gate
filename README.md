@@ -143,11 +143,11 @@ gate rule drop style                                      # human only
 
 `seal` and `forbid` add a path (checked at `PreToolUse`, and at `Stop` while locked); `deny` blocks a
 command that starts with those words (`PreToolUse` only); `say` is one line of `SessionStart` context,
-told and not checked. Nothing is inferred: a rule exists only because someone ran `gate rule add`. The
+told and not checked; `claim` (opt-in) lets a command run only while a named bloom-claim/1 claim verifies ([docs/claim.md](docs/claim.md)). Nothing is inferred: a rule exists only because someone ran `gate rule add`. The
 ledger is `.git/gate/rules.jsonl`, append-only and local to the clone; the active rules are a fold of it
 (the last entry for a key wins, a restated rule adds nothing). Rules only tighten: none can widen scope
 or change the proof or the caps, and a 2,000-case random test checks that no rule set unblocks a tool call or
-turns a blocked stop into PROVEN. An agent may record a new `seal`, `forbid` or `deny` (enforced, never
+turns a blocked stop into PROVEN. An agent may record a new `seal`, `forbid`, `deny` or `claim` (enforced, never
 quoted back into context), never replace, drop or `say`; a human replacing an enforced rule adds
 `--replace`. With no lock, rules are a `PreToolUse` tripwire only, for files in the repo. A ledger that
 cannot be read enforces nothing; `SessionStart` says so.
@@ -166,7 +166,7 @@ unreachable objects to `.git/objects`, and `--run` executes the repo's own test 
 
 Every block names its reasons: `NO_PROOF`, `STALE_PROOF`, `PROOF_FAILED`, `TREE_MOVED`,
 `UNEXPLAINED_PASS`, `SEALED`, `FORBIDDEN`, `OUT_OF_SCOPE`, `OUTSIDE_ROOT`, `BLIND`, `ALIAS`,
-`GATE_TAMPER`, `DENIED` and `GATE_ERROR`. What each one means, and the test that pins it, is in
+`GATE_TAMPER`, `DENIED`, `CLAIM_REQUIRED` and `GATE_ERROR`. What each one means, and the test that pins it, is in
 [docs/reasons.md](docs/reasons.md).
 
 Loop bounds: at most `--cap` (default 3) blocked stops per prompt, and at most `--same-cap` (default 2)

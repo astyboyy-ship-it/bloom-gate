@@ -47,6 +47,7 @@ const EFFECT = {
   forbidden: 'never touched; a change blocks the stop (FORBIDDEN)',
   denied: 'blocked before it runs (DENIED); nothing checks it at stop',
   told: 'told to the agent at SessionStart; not checked',
+  claim: 'blocked before it runs unless its claims verify (CLAIM_REQUIRED); nothing checks it at stop',
 };
 const BUILT_IN = {
   '.claude/': "the agent's settings, where the hooks that run the gate live",
@@ -57,7 +58,7 @@ const BUILT_IN = {
   'bloom.policy.json': 'the tool policy bloom-boundary enforces',
 };
 const CODE = { scope: null, sealed: 'SEALED', forbidden: 'FORBIDDEN' };
-const KIND = { seal: 'sealed', forbid: 'forbidden', deny: 'denied', say: 'told' };
+const KIND = { seal: 'sealed', forbid: 'forbidden', deny: 'denied', say: 'told', claim: 'claim' };
 
 // Why a path given to --scope, --seal or --forbid cannot be enforced as written, or null. A glob, an
 // absolute path or .. would match nothing, and so protect nothing, without a word.

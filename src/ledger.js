@@ -2,7 +2,7 @@
 // The standing-rule ledger on disk: <git dir>/gate/rules.jsonl, append-only, one JSON entry a line.
 // History is never rewritten; src/rules.js folds it into the active rules. It sits beside the lock,
 // so the same tripwire that guards .git/gate guards it, and it is never part of the hashed tree.
-//   gate rule add <seal|forbid|deny|say> <value> [--key name] [--why "reason"] [--replace]
+//   gate rule add <seal|forbid|deny|say|claim> <value> [--key name] [--why "reason"] [--replace]
 //   gate rule drop <key>          humans only
 //   gate rule list [--json]       exit 1 when the ledger has unreadable lines
 const fs = require('node:fs');
@@ -61,7 +61,7 @@ function cmd(argv, r, by, log) {
   const [sub, ...rest] = argv;
   const a = parse(rest);
   if (a.error || !['add', 'drop', 'list'].includes(sub))
-    return fail(`${a.error || 'usage'}: gate rule add <seal|forbid|deny|say> <value> [--key k] [--why "..."] [--replace] | drop <key> | list [--json]`, 64);
+    return fail(`${a.error || 'usage'}: gate rule add <seal|forbid|deny|say|claim> <value> [--key k] [--why "..."] [--replace] | drop <key> | list [--json]`, 64);
   const led = read(r);
   if (led.error) return fail(`${led.error}. Nothing was changed.`);
   const warn = () => (led.bad ? fail(`${led.bad} unreadable line(s) in ${file(r)} were skipped.`) : 0);

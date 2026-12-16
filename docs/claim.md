@@ -1,6 +1,7 @@
 # Claims: a Gate attestation as a bloom-claim/1 claim
 
-Opt-in. Nothing in the hooks, `gate prove` or `gate attest` changes. `src/claim.js` turns a signed
+Opt-in. Nothing in `gate prove` or `gate attest` changes, and the hooks change only for a `claim` standing rule
+(last section). `src/claim.js` turns a signed
 `gate-attestation.json` into a signed bloom-claim/1 claim, so a mandate or a payment condition elsewhere in Bloom
 can ask for "the tests pass on this exact tree" and re-check the answer offline with the shared kernel
 (`vendor/bloom-claim`, a pinned copy that Gate never edits).
@@ -48,3 +49,29 @@ attestation is not an error: it is an honest `HELD:attestation_intact`.
   the tests are good or cover the change.
 - The kernel is an ES module, loaded on first use. That needs Node 20.19+ or 22.12+ (`require` of an ES module);
   on an older Node, `gate claim` says so and nothing else in Gate is affected.
+
+## A command that needs a claim: the `claim` standing rule
+
+Opt-in, like every rule. A `claim` rule blocks a shell command at `PreToolUse` (code `CLAIM_REQUIRED`) unless a
+claims file in the repo holds a claim that the kernel verifies and that meets the rule's requirements:
+
+```sh
+gate rule add claim --key push-needs-tests '{"on":"git push","need":{"predicate":"tests.pass","value":{"eq":true},"subject_sha256":"$head"},"claims":"gate-claim.json","trust":["<key>"]}'
+```
+
+- `on`: command words, matched exactly as a `deny` rule's (options skipped, each command of the line read, also
+  inside `bash -c` and inline interpreter code).
+- `need`: one kernel Requirement (`{ predicate, subject_sha256?, min_tier?, value? }`) or a list of up to five.
+  `"$head"` as the subject means the Gate subject of `HEAD`'s git tree when the command runs, so a claim about
+  an older commit stops counting once `HEAD` moves.
+- `claims`: a repo-relative JSON file with one claim or a list of them. It may sit in the working tree, since
+  a claim nobody trusted signed does not verify.
+- `trust`: the issuer keys whose claims count. The same keys are the attestation signers the Gate checker
+  accepts (context `gate_trust`), so a trusted issuer re-signing someone else's attestation does not count.
+
+The check (`requirementCheck` in `src/claim.js`) runs `verifyClaim` with Gate's own checker as the only registered
+checker and the rule's keys as the trusted issuers, then `meetsRequirements`. A claim by any other checker is
+REJECTED. A missing or unreadable file, an unknown `HEAD`, a kernel that will not load, or a hook that was given
+no checker all block the command, with the reason in the message. The rule parser (`src/claimrule.js`) is pure;
+the kernel loads only when a claim rule matches a command. It is a tripwire like `deny`: a command the agent
+runs some other way is not seen.

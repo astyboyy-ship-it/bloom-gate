@@ -1,23 +1,25 @@
 'use strict';
 // Standing rules: say it once, it holds in every session. Pure: no fs, clock or env; requires only
-// ./decide and ./shell (also pure).
+// ./decide, ./shell and ./claimrule (also pure).
 // The ledger is a list of entries in file order: { op: 'set' | 'drop', key, kind, value, why, by, ts }.
 // A rule can only tighten a session: it adds a sealed path, a forbidden path, a denied command, or
-// one line of told-not-enforced text. Nothing here can widen scope, change the proof or the caps,
+// one line of told-not-enforced text, or a command that needs a verified claim (src/claimrule.js). Nothing here can widen scope, change the proof or the caps,
 // or turn a stop that decide() would block into PROVEN.
 const { decide, initState, validateState } = require('./decide');
 const { base, denied, tamper, steps } = require('./shell');
+const CR = require('./claimrule');
 
-const KINDS = ['seal', 'forbid', 'deny', 'say'];
-const RULE_CODES = ['DENIED'];
+const KINDS = ['seal', 'forbid', 'deny', 'say', 'claim'];
+const RULE_CODES = ['DENIED', 'CLAIM_REQUIRED'];
 const MAX_ACTIVE = 50;
 const KEY = /^[a-z0-9][a-z0-9._-]{0,39}$/;
-const LIMIT = { seal: 200, forbid: 200, deny: 100, say: 300 };
+const LIMIT = { seal: 200, forbid: 200, deny: 100, say: 300, claim: 2000 };
 const LABEL = {
   seal: 'sealed, never edit',
   forbid: 'forbidden, never touch',
   deny: 'denied command, never run',
   say: 'told by the user (not checked by the gate)',
+  claim: 'command that runs only with a verified claim',
 };
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
 
@@ -44,6 +46,10 @@ function normalize(kind, rawValue, rawKey, rawWhy) {
     const words = value.toLowerCase().split(/\s+/);
     if (words.some((w) => w.startsWith('-'))) return { error: 'a deny rule names command words only; options are skipped when matching' };
     value =[base(words[0]), ...words.slice(1)].join(' ');
+  } else if (kind === 'claim') {
+    const c = CR.shape(value);
+    if (c.error) return c;
+    value = c.value;
   }
   if (value.length > LIMIT[kind] || why.length > 200) return { error: `too long (${kind}: ${LIMIT[kind]} characters, why: 200)` };
   let key = text(rawKey);
@@ -142,7 +148,7 @@ function context(rules) {
   return `Standing rules the user set once (${rules.length} active). They hold in every session until the user changes them:\n${lines.join('\n')}`;
 }
 
-const summary = (rules) => `${rules.length} standing (${KINDS.map((k) => `${k} ${rules.filter((r) => r.kind === k).length}`).join(', ')})`;
+const summary = (rules) => `${rules.length} standing (${KINDS.filter((k) => k !== 'claim' || rules.some((r) => r.kind === k)).map((k) => `${k} ${rules.filter((r) => r.kind === k).length}`).join(', ')})`;
 
 // What a PROVEN stop proved, said every time: the objective the lock was taken for, and each reason
 // it may mean less than it sounds. A lock lasts until `gate unlock`, so it can outlive its task.
@@ -174,7 +180,8 @@ const block = (out, tool, code, what, note) => ({
 
 // decide() with the standing rules applied. The state it returns keeps the lock's own lists, so a
 // rule never leaks into lock.json and dropping it needs no migration.
-function guard(state, event, tree, rules) {
+// need(rule) checks a claim rule (null when it holds, else why not); without it a claim rule blocks.
+function guard(state, event, tree, rules, need) {
   const ev = event && typeof event === 'object' ? event : {};
   const start = ev.hook_event_name === 'SessionStart'; // the lock's own text; the rules follow it
   const lists = start ? state : effective(state, rules);
@@ -196,6 +203,9 @@ function guard(state, event, tree, rules) {
       const d = denied(line, rules);
       if (d)
         return block(out, ev.tool_name, 'DENIED', `${d.value} (standing rule ${d.key})`, 'The user ruled this command out once, for every session. Do not work around it; if the task really needs it, stop and tell the user.');
+      const c = CR.matching(line, rules);
+      const why = c && (need ? need(c) : 'nothing in this run can check claims');
+      if (why) return block(out, ev.tool_name, 'CLAIM_REQUIRED', `${CR.parse(c).on} (standing rule ${c.key}): ${why}`, 'The user allows this command only with a verified claim. Do not work around it; produce the claim, or stop and tell the user.');
     }
     for (const st of read) {
       const o = run({ ...ev, cwd: st.cwd, tool_input: { ...ev.tool_input, command: st.command } });
@@ -212,7 +222,7 @@ function guard(state, event, tree, rules) {
 
 // No usable lock: the rules still hold as a tripwire (SessionStart text and PreToolUse blocks).
 // There is no base tree, so Stop has nothing to check and nothing is PROVEN or UNPROVEN.
-function rulesOnly(root, event, rules) {
+function rulesOnly(root, event, rules, need) {
   const ev = event && typeof event === 'object' ? event : {};
   const name = typeof ev.hook_event_name === 'string' ? ev.hook_event_name : 'Unknown';
   const record = { event: name, tool: null, verdict: 'noop', codes: [], tree: null, status: 'RULES' };
@@ -220,7 +230,7 @@ function rulesOnly(root, event, rules) {
   const s = initState({ objective: 'standing rules (no lock)', root, base_tree: 'none', prove: 'none' });
   s.forbidden = ['.git/']; // only the gate's own storage; anything else is forbidden by a rule or not at all
   s.prove_hint = ''; // no lock, so no prove command to protect
-  let out = guard(s, ev, null, rules);
+  let out = guard(s, ev, null, rules, need);
   if (out.record.codes[0] === 'OUTSIDE_ROOT') out = { ...out, exit: 0, stderr: '', record: { ...out.record, verdict: 'allow', codes: [] } };
   if (name === 'SessionStart') out.stdout = `Bloom Gate has no usable lock here: nothing is being proved. ${context(rules)}`;
   return { ...out, state: null, record: { ...out.record, status: 'RULES' }, quiet: out.exit !== 2 && name !== 'SessionStart' };
