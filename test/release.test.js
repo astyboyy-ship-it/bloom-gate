@@ -311,14 +311,14 @@ test('report: a draft from a verified pack only; every fact names a file of the 
   assert.match(text, /^# Audit report \(draft\)/);
   assert.match(text, /AAR-01 is not signed\. This report states no acceptance/);
   assert.match(text, /### RUNTIME: NOT_EVALUATED[\s\S]*there is no evidence\/harness/);
-  assert.match(text, /## 7\. What was not tested\n\n- RUNTIME is NOT_EVALUATED/);
+  assert.match(text, /## 8\. What was not tested\n\n- RUNTIME is NOT_EVALUATED/);
   assert.match(text, /- The tools' maker states: the judge has not been validated \[\d+\]/);
   assert.ok(!/(?<!\\)<script|(?<!\\)\]\(http/.test(text), 'names from the evidence are escaped');
-  const index = new Map([...text.split('## 9. Evidence index')[1].matchAll(/^\| (\d+) \| `([^`]+)` \| `([0-9a-f]{64})` \|/gm)].map((m) => [m[1], [m[2].replace(/\\/g, ''), m[3]]]));
+  const index = new Map([...text.split('## 10. Evidence index')[1].matchAll(/^\| (\d+) \| `([^`]+)` \| `([0-9a-f]{64})` \|/gm)].map((m) => [m[1], [m[2], m[3]]]));
   const used = new Set([...text.matchAll(/\[(\d+)\]/g)].map((m) => m[1]));
   assert.ok(used.size > 5 && [...used].every((n) => index.has(n)), 'each number is in the index');
   for (const [p, sha] of index.values()) assert.equal(AC.sha256(fs.readFileSync(w.file(p))), sha, p);
-  const facts = text.split('## 9.')[0].split('\n').filter((l) => /^(- |\| [A-Z])/.test(l) && !/^\| (Criterion|Gate|Auditor|Repository) \|/.test(l) && !/bracketed/.test(l));
+  const facts = text.split('## 10.')[0].split('\n').filter((l) => /^(- |\| [A-Z])/.test(l) && !/^\| (Criterion|Gate|Auditor|Repository|Finding|Tool|Severity) \|/.test(l) && !/bracketed/.test(l));
   assert.deepEqual(facts.filter((l) => !/\[\d+\]/.test(l) && !/not named/.test(l)), [], 'each fact names a file');
   ok(w.accept());
   assert.match(ok(report('--out', path.join(w.top, 'r.md'))).stdout, /^$/);

@@ -204,7 +204,8 @@ const report = (argv) => refusing(() => {
   if (r.problems.length) throw new GateError(`no report: the pack does not verify\n${r.problems.map((p) => `  - ${p}`).join('\n')}`);
   const outside = [L.NAMES.manifest, L.NAMES.draft, L.NAMES.aar].filter((n) => fs.existsSync(path.join(pack, n))).map((n) => ({ path: n, sha256: L.shaOf(path.join(pack, n)), size: fs.statSync(path.join(pack, n)).size }));
   const results = new Map(r.draft.results.map((x) => [x.criterion_id, L.json(path.join(pack, 'results', `${x.criterion_id}.json`))]));
-  const text = require('./report').report({ ...r, criteria: r.ctx.bound.criteria, docs: r.ctx.docs, results, outside });
+  const trace = path.join(pack, 'evidence', 'harness', 'trace.jsonl');
+  const text = require('./report').report({ ...r, criteria: r.ctx.bound.criteria, docs: r.ctx.docs, results, outside, trace: fs.existsSync(trace) ? fs.readFileSync(trace, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : null });
   if (f.out) writeNew(last(f, 'out'), text);
   else process.stdout.write(text);
   return 0;
