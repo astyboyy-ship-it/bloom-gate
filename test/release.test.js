@@ -119,6 +119,12 @@ test('release record: each change to a signed pack is refused, and the reason na
   change('acceptance-criteria.json', edit('"max_hours": 48', '"max_hours": 480'), /criteria were refused: the content does not match its digest/);
   change('evidence/gate/attestation.json', edit(/"timeout_s": \d+/, '"timeout_s": 1'), /attestation\.json: not the file the integrity manifest names[\s\S]*edited after signing/);
   change('results/RUNTIME.json', edit('NOT_EVALUATED', 'PASS'), /results\/RUNTIME\.json: not the file the integrity manifest names[\s\S]*edited after it was signed/);
+  // A result is blamed under its own name, not under the evidence it was read from, which is untouched.
+  change('results/PROVEN.json', edit('"observed": "PROVEN"', '"observed": "PROVEN "'), /results\/PROVEN\.json: not the file the integrity manifest names[\s\S]*results\/PROVEN\.json: the content does not match its digest/);
+  fs.writeFileSync(w.file('results/PROVEN.json.was'), fs.readFileSync(w.file('results/PROVEN.json')));
+  edit('"observed": "PROVEN"', '"observed": "PROVEN "')('results/PROVEN.json');
+  assert.doesNotMatch(w.verify().stdout, /attestation\.json/);
+  fs.renameSync(w.file('results/PROVEN.json.was'), w.file('results/PROVEN.json'));
   change('integrity-manifest.json', edit(/"size": \d+/, '"size": 1'), /integrity-manifest\.json: the content does not match its digest/);
   change('aar-01.draft.json', edit('"recommendation": "ACCEPTED"', '"recommendation": "REJECTED"'), /not what the evidence gives/);
   change('trust-keys.json', edit('R. Owner', 'R. Other'), /trust-key register was refused/);
@@ -131,7 +137,7 @@ test('release record: each change to a signed pack is refused, and the reason na
   // Signed again by the right key, a wrong result still does not pass: it is worked out from the evidence.
   const { digest: _d, signature: _s, signer: _k, ...r } = w.read('results/RUNTIME.json');
   w.write('results/RUNTIME.json', AC.sealDoc('BLOOM-EVALUATION-RESULT-v1', { ...r, observed: 'PASS', result: 'PASS' }, signer(w.controls)));
-  says(w.verify(), /RUNTIME: it states "PASS", the evidence gives null/);
+  says(w.verify(), /results\/RUNTIME\.json: it states "PASS", the evidence gives null/);
 });
 
 test('evidence in the wrong role, for another tree, or under a revoked key is refused before anything is signed', () => {

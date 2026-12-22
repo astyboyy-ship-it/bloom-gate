@@ -59,6 +59,12 @@ function filesOf(pack) {
   return out.sort((a, b) => (a.path < b.path ? -1 : 1));
 }
 
+// "R4: what is wrong" names the criterion of a result: its file, and what is wrong with it. Null for anything else.
+function resultOf(problem, ctx) {
+  const m = /^([^\s:]+): ([\s\S]*)$/.exec(problem);
+  return m && ctx.bound.criteria.criteria.some((c) => c.id === m[1]) ? { file: `results/${m[1]}.json`, what: m[2] } : null;
+}
+
 function confirm(name, ctx) {
   const t = TOOLS[name];
   const flags = { criteria: [path.join(ctx.pack, NAMES.criteria)], 'criteria-trust': [ctx.auditor], results: [path.join(ctx.pack, 'results')] };
@@ -74,8 +80,12 @@ function confirm(name, ctx) {
   const { NODE_OPTIONS: _n, ...env } = process.env;
   const r = spawnSync(process.execPath, [bin, 'verify', path.join(ctx.pack, t.file), ...args], { cwd: ctx.pack, encoding: 'utf8', env, timeout: 120000, windowsHide: true });
   if (r.status === 0) return [];
-  const said = `${r.stdout || ''}\n${r.stderr || ''}`.split('\n').map((l) => l.trim()).filter(Boolean);
-  return [`bloom-${name} verify refused it (exit ${r.status}): ${(said.filter((l) => /^(- |[A-Z_]+: )/.test(l)).join('; ') || said.slice(-1)[0] || 'no output').slice(0, 600)}`];
+  const all = `${r.stdout || ''}\n${r.stderr || ''}`.split('\n').map((l) => l.trim()).filter(Boolean);
+  // What it says about a result is about that file; the rest is about the evidence.
+  const results = all.map((l) => l.replace(/^- /, '')).filter((l) => resultOf(l, ctx));
+  const said = all.filter((l) => !results.includes(l.replace(/^- /, '')));
+  if (results.length && !said.some((l) => /^(- |[A-Z_]+: )/.test(l))) return results;
+  return [...results, `bloom-${name} verify refused it (exit ${r.status}): ${(said.filter((l) => /^(- |[A-Z_]+: )/.test(l)).join('; ') || said.slice(-1)[0] || 'no output').slice(0, 600)}`];
 }
 
 // What a record.* criterion observes: the paper around the evidence.
@@ -133,7 +143,10 @@ function assess(pack, o) {
   if (docs.boundary && lock && lock.digest !== docs.boundary.digest) bad(TOOLS.harness.file, ['the session was held to another Boundary proof than the one in this pack']);
   for (const [name, d] of Object.entries(docs)) {
     const refused = register.refuse(d.signer.public_key, 'controls', d.issued_at || d.created_at);
-    bad(TOOLS[name].file, refused ? [refused] : confirm(name, ctx));
+    for (const x of refused ? [refused] : confirm(name, ctx)) {
+      const own = resultOf(x, ctx);
+      bad(own ? own.file : TOOLS[name].file, [own ? own.what : x]);
+    }
   }
   const records = (kind, dir, check) => names(path.join(pack, dir)).flatMap((n) => {
     const doc = json(path.join(pack, dir, n));
@@ -160,7 +173,7 @@ function assess(pack, o) {
     ...Object.keys(TOOLS).filter((t) => !docs[t]).map((t) => set(t, [], () => ({ observed: null, detail: `there is no ${TOOLS[t].file}` })))];
   for (const x of own) {
     if (o.signer) EV.writeResults(x, o.signer);
-    else bad('results', EV.checkResults(x, register.keys('controls')));
+    else for (const y of EV.checkResults(x, register.keys('controls'))) bad(resultOf(y, ctx).file, [resultOf(y, ctx).what]);
   }
   const known = new Set(bound.criteria.criteria.map((c) => `${c.id}.json`));
   bad('results', names(path.join(pack, 'results')).filter((n) => !known.has(n)).map((n) => `${n} answers no criterion`));
