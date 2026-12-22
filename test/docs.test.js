@@ -18,7 +18,7 @@ const CORE = read('src/decide.js');
 const CLI = read('bin/gate.js');
 const RULES = read('src/rules.js');
 const DOCS = fs.readdirSync(path.join(ROOT, 'docs')).map((f) => `docs/${f}`);
-const SOURCES = ['src/decide.js', 'src/hooks.js', 'src/rules.js', 'src/shell.js', 'src/inline.js', 'src/spec.js', 'src/signal.js', 'src/evidence.js', 'src/ledger.js', 'src/adopt.js', 'src/snapshot.js', 'src/util.js', 'src/integrity.js', 'src/clean.js', 'src/attest.js', 'src/attestcmd.js', 'src/chain.js', 'src/agility.js', 'src/pqkeys.js', 'bin/gate.js'];
+const SOURCES = ['src/decide.js', 'src/hooks.js', 'src/rules.js', 'src/shell.js', 'src/inline.js', 'src/spec.js', 'src/signal.js', 'src/evidence.js', 'src/ledger.js', 'src/adopt.js', 'src/snapshot.js', 'src/util.js', 'src/integrity.js', 'src/clean.js', 'src/attest.js', 'src/attestcmd.js', 'src/chain.js', 'src/agility.js', 'src/pqkeys.js', 'src/acceptance.cjs', 'src/evaluation.cjs', 'src/criteria.js', 'src/receive.js', 'bin/gate.js'];
 const lines = (src) => src.split(/\r?\n/);
 // `| `CODE` | ... |` rows of a markdown table, as arrays of trimmed cells
 const rows = (text) => lines(text).filter((l) => /^\| `[A-Z_]+` \|/.test(l)).map((l) => l.split('|').slice(1, -1).map((c) => c.trim()));
@@ -60,8 +60,8 @@ test('README wired-hooks line matches src/hooks.js and the events decide() handl
 });
 
 test('README CLI commands match bin/gate.js', () => {
-  const readme = [...README.matchAll(/`gate ([a-z]+)/g)].map((m) => m[1]);
-  const cli = /const cmds = \{([^}]+)\}/.exec(CLI)[1].split(',').map((p) => p.split(':')[0].trim());
+  const readme = [...README.matchAll(/`gate ([a-z]+(?:-[a-z]+)*)/g)].map((m) => m[1]);
+  const cli = /const cmds = \{([^}]+)\}/.exec(CLI)[1].split(',').map((p) => p.split(':')[0].trim().replace(/'/g, ''));
   assert.deepEqual(sorted(readme), sorted(cli));
 });
 

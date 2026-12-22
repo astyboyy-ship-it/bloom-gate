@@ -11,16 +11,17 @@ const C = require('./clean');
 const A = require('./attest');
 const CH = require('./chain');
 const PQ = require('./pqkeys');
-const { FINDINGS, analyze, isProtectedName, summary, coverage } = require('./integrity');
+const { FINDINGS, AUTORUN_PATHS, analyze, isProtectedName, summary, coverage } = require('./integrity');
 const { proofFiles } = require('./spec');
 const { initState, classify, BUILT_IN_FORBIDDEN } = require('./decide');
 const { effective } = require('./rules');
 const { snapshot, findRepo } = require('./snapshot');
 const ledger = require('./ledger');
 const { GateError, flags, last, count } = require('./util');
+const CR = require('./criteria');
 
 const VALUED = ['base', 'target', 'prove', 'setup', 'timeout', 'counts', 'accept', 'env', 'protect', 'out', 'key'];
-VALUED.push('keep', 'sign-cmd', 'signer-key', 'trust', 'for', 'range', 'max', 'boundary', 'boundary-trust', 'intent', 'pq', 'pq-key', 'trust-pq', 'boundary-trust-pq');
+VALUED.push('keep', 'sign-cmd', 'signer-key', 'trust', 'for', 'range', 'max', 'boundary', 'boundary-trust', 'intent', 'pq', 'pq-key', 'trust-pq', 'boundary-trust-pq', 'criteria', 'criteria-trust', 'criteria-sha256', 'results');
 function parse(argv) {
   const f = flags(argv);
   for (const k of VALUED) if ((f[k] || []).includes(true)) throw new GateError(`--${k} needs a value`);
@@ -42,7 +43,7 @@ function protector(r, B, prove, lock, rules, extra) {
   }
   const proof = new Set(proofFiles(prove, [...B.keys()], scripts));
   const base = lock || initState({ objective: '', root: r.root, scope: ['*'], sealed: [], forbidden: [], prove, prove_hint: '', base_tree: 'none' });
-  const s = effective({ ...base, forbidden: [...new Set([...BUILT_IN_FORBIDDEN, ...base.forbidden])] }, rules); // older locks too
+  const s = effective({ ...base, forbidden: [...new Set([...BUILT_IN_FORBIDDEN, ...AUTORUN_PATHS, ...base.forbidden])] }, rules); // older locks too
   const under = (p, x) => p === x || p.startsWith(x.endsWith('/') ? x : `${x}/`);
   return (p) => isProtectedName(p) || proof.has(p) || ['SEALED', 'FORBIDDEN'].includes(classify(s, p)) || extra.some((x) => under(p, x));
 }
@@ -72,17 +73,6 @@ async function runIn(r, tree, o) {
   }
 }
 
-function runLine(x) {
-  if (!x) return 'not run (--counts off)';
-  const c = x.counts;
-  return [
-    `exit=${x.exit === null ? 'none' : x.exit}${x.timed_out ? ' TIMED OUT' : ''}${x.setup_exit !== null ? ` setup exit=${x.setup_exit}` : ''}`,
-    c ? `tests=${c.tests} pass=${c.pass} fail=${c.fail} skipped=${c.skipped} (${c.format})` : 'no test summary',
-    ...(x.coverage !== null ? [`coverage=${x.coverage}%`] : []),
-    `(${(x.duration_ms / 1000).toFixed(1)} s)`,
-  ].join(' ');
-}
-
 async function attest(argv, r, readLock) {
   const f = parse(argv);
   const lk = readLock(r);
@@ -104,6 +94,7 @@ async function attest(argv, r, readLock) {
   const kept = [...new Set((f.keep || []).map(norm))].sort(); // reviewed on purpose: the target's copy runs
   const signer = PQ.signer(f, r.gateDir, () => (f['sign-cmd'] ? A.commandSigner(last(f, 'sign-cmd'), last(f, 'signer-key')) : f.key ? A.fileSigner(last(f, 'key')) : A.localSigner(r.gateDir)));
   const chain = f['black-box'] ? CH.lock(f) : null; // checked before anything runs (src/chain.js)
+  const crit = CR.read(f);
 
   const base = { ref: f.base ? baseRef : 'lock base tree', ...C.resolve(r, baseRef) };
   let target;
@@ -117,7 +108,7 @@ async function attest(argv, r, readLock) {
   const protect = protector(r, B, prove, lock, led.rules, extra);
   for (const p of kept)
     if (!B.has(p) || !protect(p) || !list.some((c) => c.path === p)) throw new GateError(`--keep ${p}: not a protected base file this change touched`);
-  const integrity = analyze(list, protect);
+  const integrity = CR.approve(crit, list, analyze(list, protect));
   const restore = C.restoreList(r, B, T, (p) => protect(p) && !kept.includes(p));
   const runTree = C.compose(r, target.tree, restore);
   const env = C.cleanEnv(f.env || []);
@@ -141,12 +132,14 @@ async function attest(argv, r, readLock) {
     env_sha256: env.digest,
     tool: { name: 'bloom-gate', version: require('../package.json').version, node: process.version, platform: process.platform },
     issued_at: new Date().toISOString(),
+    ...CR.binding(crit),
     ...(chain && { chain: { ...chain, final_tree: target.tree }, inspection: A.INSPECTION }),
   };
   const doc = A.seal({ ...body, ...A.verdictOf(body) }, signer);
   const out = f.out ? path.resolve(last(f, 'out')) : path.join(r.gateDir, 'attestations', `gate-attestation-${target.tree.slice(0, 12)}.json`);
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, `${JSON.stringify(doc, null, 2)}\n`);
+  const under = CR.finish(crit, f, out, doc, signer);
   say([
     'Bloom Gate attestation',
     `base:       ${base.ref} tree ${short(base.tree)}${base.commit ? ` (commit ${short(base.commit)})` : ''}`,
@@ -154,10 +147,11 @@ async function attest(argv, r, readLock) {
     `proof:      ${prove}${o.setup ? ` after setup: ${o.setup}` : ''}`,
     `limits:     timeout ${timeout} s, ${env.names.length} environment variables, ${protectedPaths.length} protected files`,
     ...(kept.length ? [`kept:       the target's own copy ran for ${kept.join(', ')} (--keep)`] : []),
-    `base run:   ${runLine(baseline)}`,
-    `clean run:  ${runLine(targetRun)}`,
+    `base run:   ${C.runLine(baseline)}`,
+    `clean run:  ${C.runLine(targetRun)}`,
     `integrity:  ${integrity.length ? '' : 'nothing found'}`,
-    ...integrity.map((x) => `  ${x.code}${accepted.includes(x.code) ? ' (accepted)' : ''} ${x.file}: ${x.detail}`),
+    ...integrity.map((x) => `  ${x.code}${x.approved ? ' (approved in the criteria)' : accepted.includes(x.code) ? ' (accepted)' : ''} ${x.file}: ${x.detail}`),
+    ...under,
     ...CH.lines(doc),
     ...PQ.signerLines(signer),
     `verdict:    ${doc.verdict}${doc.reasons.length ? `: ${doc.reasons.join(', ')}` : ''}`,
@@ -187,6 +181,7 @@ function verifyFile(file, argv) {
     const got = doc && doc.subject && doc.subject.target ? doc.subject.target.tree : '';
     if (want !== got) res.problems.push(`it attests tree ${short(got)}, not ${last(f, 'for')} (tree ${short(want)})`);
   }
+  CR.check(doc, f, file, res); // --criteria, --criteria-sha256 and --results
   const ok = !res.problems.length;
   const sub = ok ? doc.subject : null;
   say([

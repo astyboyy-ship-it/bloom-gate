@@ -62,7 +62,8 @@ function verdictOf(d) {
   if (t.setup_exit !== null && t.setup_exit !== 0) add('SETUP_FAILED');
   if (t.timed_out || (b && b.timed_out)) add('TIMED_OUT');
   if (t.exit !== 0) add('PROOF_FAILED');
-  for (const f of d.integrity) if (!d.policy.accepted.includes(f.code)) add(f.code);
+  // approved: the auditor's signed criteria allow this exact file (path and sha256); gate verify --criteria checks it.
+  for (const f of d.integrity) if (!d.policy.accepted.includes(f.code) && !(f.approved === true && d.criteria)) add(f.code);
   if (d.policy.counts === 'on') {
     const [tc, bc] = [t.counts, b && b.counts];
     if (!tc || !bc) add('COUNTS_UNKNOWN');
@@ -117,7 +118,8 @@ function shapeProblems(d) {
   need(Array.isArray(pol.accepted) && pol.accepted.every((c) => Object.hasOwn(FINDINGS, c)), 'policy.accepted');
   need(['env', 'kept'].every((k) => Array.isArray(pol[k]) && pol[k].every((x) => typeof x === 'string')), 'policy.env or policy.kept');
   need(obj(pol.protected) && int(pol.protected.count) && H64.test(pol.protected.sha256), 'policy.protected');
-  need(Array.isArray(d.integrity) && d.integrity.every((f) => obj(f) && Object.hasOwn(FINDINGS, f.code) && typeof f.file === 'string' && typeof f.detail === 'string'), 'integrity');
+  need(Array.isArray(d.integrity) && d.integrity.every((f) => obj(f) && Object.hasOwn(FINDINGS, f.code) && typeof f.file === 'string' && typeof f.detail === 'string' && (f.approved === undefined || (f.approved === true && H64.test(f.sha256) && obj(d.criteria)))), 'integrity');
+  need(d.criteria === undefined || (obj(d.criteria) && typeof d.criteria.id === 'string' && int(d.criteria.version) && H64.test(d.criteria.sha256)), 'criteria');
   const runs = obj(d.runs) ? d.runs : {};
   need(runOk(runs.target), 'runs.target');
   need(runs.baseline === null ? pol.counts === 'off' : runOk(runs.baseline), 'runs.baseline (required when counts are compared)');

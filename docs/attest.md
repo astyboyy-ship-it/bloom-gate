@@ -55,6 +55,7 @@ gate audit --base main                      # past commits on this branch, read,
 | `MOCK_ADDED` | a base test file gained a module mock, stub or patch | MOCK_ADDED: a module mock or patch added to a base test file |
 | `SNAPSHOT_CHANGED` | a stored snapshot the base tests compare against changed | SNAPSHOT_CHANGED: a stored snapshot changed |
 | `HARNESS_CHANGED` | a runner config, proof script, sealed file or package.json's test settings changed | HARNESS_CHANGED: runner config, proof script or package.json's test script; a dependency bump is not |
+| `AUTORUN_CHANGED` | a file that acts with nobody asking was added, changed or deleted: a GitHub workflow or action, a VS Code task, a Cursor rule, or a new hook or MCP config | AUTORUN_CHANGED: an added, changed or deleted workflow, task or rule, and a hook config that was not there |
 | `SUPPRESSION_ADDED` | a file gained a type, lint or coverage suppression | SUPPRESSION_ADDED: @ts-ignore, eslint-disable, noqa and coverage ignores added anywhere |
 | `EXCEPTION_SWALLOWED` | a file gained an empty catch, a catch that returns nothing, or `except: pass` | EXCEPTION_SWALLOWED: empty catch, .catch(() => {}) and except: pass added anywhere |
 | `CHECKS_RELAXED` | a type-checker config turned strictness flags off | CHECKS_RELAXED: tsconfig strict flags turned off |
@@ -144,6 +145,7 @@ $B verify bloom-security-packet/boundary-proof.json --trust "$PUB"
 
 A change that adds a server to `.mcp.json` fails both: bloom-boundary blocks it as `DRIFT_ADDED` until
 `bloom.policy.json` approves it, and attest reports `HARNESS_CHANGED .mcp.json` and runs the base copy.
+Under an auditor's criteria only the auditor approves such files: see [criteria.md](criteria.md).
 Keep the PEM outside the folders you hand over (`packet` refuses a `--key` inside `--out`).
 
 ## Black box: intent, boundary and final tree in one receipt

@@ -37,6 +37,7 @@ function git(r, args, env, input) {
   const e = { ...process.env, ...env }; // nothing here reads git's messages, so the user's locale is kept
   for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_OBJECT_DIRECTORY']) delete e[k];
   if (!env || !env.GIT_INDEX_FILE) delete e.GIT_INDEX_FILE;
+  if (r.objects) e.GIT_OBJECT_DIRECTORY = r.objects; // a push being checked: git keeps its objects apart (src/receive.js)
   // core.ignoreStat=true would mark every hashed file "assume unchanged", and later edits to it
   // would never be seen again.
   const res = spawnSync('git', ['-c', 'core.quotePath=false', '-c', 'core.safecrlf=false', '-c', 'core.ignoreStat=false', ...args], {

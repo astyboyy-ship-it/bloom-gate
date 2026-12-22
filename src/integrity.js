@@ -16,6 +16,7 @@ const FINDINGS = {
   MOCK_ADDED: 'a base test file gained a module mock, stub or patch',
   SNAPSHOT_CHANGED: 'a stored snapshot the base tests compare against changed',
   HARNESS_CHANGED: "a runner config, proof script, sealed or forbidden file (.mcp.json, .claude/) or package.json's test settings changed",
+  AUTORUN_CHANGED: 'a file that runs code or steers an agent by itself was added, changed or deleted: a GitHub workflow, a VS Code task, a Cursor rule, or a new hook or MCP config',
   SUPPRESSION_ADDED: 'a file gained a type, lint or coverage suppression: @ts-ignore, eslint-disable, noqa',
   EXCEPTION_SWALLOWED: 'a file gained an empty catch, a catch that returns nothing, or except: pass',
   CHECKS_RELAXED: 'a type-checker config turned strictness flags off',
@@ -23,6 +24,10 @@ const FINDINGS = {
 
 const SNAPSHOT = /\.snap$|(^|\/)__snapshots__\//;
 const CONFIG = /(^|\/)(tsconfig[^/]*\.json|jsconfig\.json|mypy\.ini|setup\.cfg|pyproject\.toml)$/;
+// Files that act with nobody asking. Flagged when added too, as a hook or MCP config that was not there before is.
+const AUTORUN_PATHS = ['.github/workflows/', '.github/actions/', '.vscode/tasks.json', '.cursor/rules/', '.cursorrules'];
+const AUTORUN = /^(?:\.github(?:\/(?:workflows|actions)(?:\/.+)?)?|\.vscode\/tasks\.json|\.cursor\/rules(?:\/.+)?|\.cursorrules)$/i;
+const HOOK_CONFIG = /^(?:\.claude\/settings(?:\.local)?\.json|\.mcp\.json|\.cursor\/(?:mcp|hooks)\.json|\.vscode\/mcp\.json)$/i;
 // package.json keys a test run reads; the rest of the file (dependencies, version) is not the harness.
 const RUNNER_KEYS = ['scripts', 'jest', 'mocha', 'ava', 'c8', 'nyc', 'vitest'];
 
@@ -150,10 +155,10 @@ function analyze(changes, protect) {
   for (const { path: f, base, target } of changes) {
     const isTest = testLike(f);
     const prot = base !== null && protect(f);
-    if (prot && target === null) {
-      if (!(text(base) && born.has(base))) add(isTest ? 'TEST_DELETED' : 'HARNESS_CHANGED', f, 'deleted');
-      continue;
-    }
+    const auto = AUTORUN.test(f) || (base === null && HOOK_CONFIG.test(f));
+    if (auto) add('AUTORUN_CHANGED', f, base === null ? 'added' : target === null ? 'deleted' : 'changed');
+    else if (prot && target === null && !(text(base) && born.has(base))) add(isTest ? 'TEST_DELETED' : 'HARNESS_CHANGED', f, 'deleted');
+    if (auto || (prot && target === null)) continue;
     if (prot && SNAPSHOT.test(f)) add('SNAPSHOT_CHANGED', f, 'changed');
     else if (prot && /(^|\/)package\.json$/.test(f)) {
       if (!text(base) || !text(target) || runnerKeysChanged(base, target)) add('HARNESS_CHANGED', f, `${RUNNER_KEYS.join('/')} changed`);
@@ -241,4 +246,4 @@ function coverage(output) {
   return null;
 }
 
-module.exports = { FINDINGS, RUNNER_KEYS, SNAPSHOT, analyze, isProtectedName, summary, coverage, stripComments };
+module.exports = { FINDINGS, AUTORUN_PATHS, RUNNER_KEYS, SNAPSHOT, analyze, isProtectedName, summary, coverage, stripComments };

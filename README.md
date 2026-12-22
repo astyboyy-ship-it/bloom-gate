@@ -90,6 +90,7 @@ gate unlock                   # human only: archives the lock to .git/gate/archi
 | `gate rule` | human (an agent may add, never change) | `add`, `drop`, `list` standing rules; see below |
 | `gate signal` | anyone | HIT, BORDERLINE or MISS from named checks on this tree; writes no gate state |
 | `gate attest` | CI, or a human | judges a change from a clean tree with the base's tests put back; writes a signed attestation |
+| `gate receive-check` | git, on the receiving side | refuses a push that touches a workflow, hook or policy file without a PROVEN attestation of that tree |
 | `gate audit` | anyone | reads past commits for weakened tests and checks; runs nothing |
 
 Wired hooks: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `Stop`.
@@ -112,7 +113,7 @@ looser tolerances, suppressions and empty catches. It signs a `gate-attestation.
 `gate verify <file> --trust <key>` checks offline. `gate audit` reads past commits the same way.
 `--black-box` chains three hashes into it: a counterparty intent record, the bloom-boundary proof
 locked to it, and the final tree. No input is a prompt, a transcript or model output, and `gate verify --worktree`
-says `STALE_PROOF` once a file changes. Codes, schema, signers and limits: [docs/attest.md](docs/attest.md).
+says `STALE_PROOF` once a file changes. Codes, schema, signers and limits: [docs/attest.md](docs/attest.md); an auditor's signed criteria: [docs/criteria.md](docs/criteria.md).
 
 ## Spec: what PROVEN will mean, before you lock
 

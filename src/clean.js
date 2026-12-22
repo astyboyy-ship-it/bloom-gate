@@ -47,6 +47,7 @@ function blobs(r, shas) {
   if (!want.length) return out;
   const env = { ...process.env, ...NOFETCH };
   for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_OBJECT_DIRECTORY', 'GIT_INDEX_FILE']) delete env[k];
+  if (r.objects) env.GIT_OBJECT_DIRECTORY = r.objects;
   const res = spawnSync('git', ['cat-file', '--batch'], { cwd: r.root, env, input: `${want.join('\n')}\n`, maxBuffer: 1 << 30 });
   if (res.error || res.status !== 0) throw new GateError('git cat-file failed');
   const buf = res.stdout;
@@ -186,4 +187,16 @@ function run(cmd, o) {
   });
 }
 
-module.exports = { nofetch: g, resolve, entries, blobs, changes, compose, restoreList, storeBlob, emptyTree, checkout, remove, cleanEnv, run, sha256 };
+// One recorded run, as attest prints it.
+function runLine(x) {
+  if (!x) return 'not run (--counts off)';
+  const c = x.counts;
+  return [
+    `exit=${x.exit === null ? 'none' : x.exit}${x.timed_out ? ' TIMED OUT' : ''}${x.setup_exit !== null ? ` setup exit=${x.setup_exit}` : ''}`,
+    c ? `tests=${c.tests} pass=${c.pass} fail=${c.fail} skipped=${c.skipped} (${c.format})` : 'no test summary',
+    ...(x.coverage !== null ? [`coverage=${x.coverage}%`] : []),
+    `(${(x.duration_ms / 1000).toFixed(1)} s)`,
+  ].join(' ');
+}
+
+module.exports = { nofetch: g, resolve, entries, blobs, changes, compose, restoreList, storeBlob, emptyTree, checkout, remove, cleanEnv, run, runLine, sha256 };
