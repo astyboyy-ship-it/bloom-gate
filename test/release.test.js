@@ -305,12 +305,14 @@ test('report: a draft from a verified pack only; every fact names a file of the 
   const w = setup({ scope: { system: 'Shop <script>x</script> | [y](http://z)', repo: 'shop', statement: 'the change', out_of_scope: 'the database' } });
   const report = (...more) => gate(w.top, 'report', w.pack, ...w.root, ...more);
   says(report(), /no report: the pack does not verify/);
+  w.write('pins.json', { statements: ['the judge has not been validated'] });
   ok(w.evaluate());
   const text = ok(report()).stdout;
   assert.match(text, /^# Audit report \(draft\)/);
   assert.match(text, /AAR-01 is not signed\. This report states no acceptance/);
   assert.match(text, /### RUNTIME: NOT_EVALUATED[\s\S]*there is no evidence\/harness/);
   assert.match(text, /## 7\. What was not tested\n\n- RUNTIME is NOT_EVALUATED/);
+  assert.match(text, /- The tools' maker states: the judge has not been validated \[\d+\]/);
   assert.ok(!/(?<!\\)<script|(?<!\\)\]\(http/.test(text), 'names from the evidence are escaped');
   const index = new Map([...text.split('## 9. Evidence index')[1].matchAll(/^\| (\d+) \| `([^`]+)` \| `([0-9a-f]{64})` \|/gm)].map((m) => [m[1], [m[2].replace(/\\/g, ''), m[3]]]));
   const used = new Set([...text.matchAll(/\[(\d+)\]/g)].map((m) => m[1]));

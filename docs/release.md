@@ -47,7 +47,7 @@ gate report pack --auditor "$AUDITOR" --out audit-report-draft.md
   message on stdin and prints the Ed25519 signature in base64.
 - **`gate report`** writes a draft audit report in Markdown from a pack that verifies: scope, method, who held which key,
   one finding per criterion, what was not tested and open items. Each line that states a fact names its file, and the
-  index gives that file's SHA-256. What only the auditor can say is left open in brackets. A pack that does not verify
+  index gives that file's SHA-256. `statements` in `pins.json` are printed as the tool maker's own words. What only the auditor can say is left open in brackets. A pack that does not verify
   gives no report.
 
 ## How a gate passes

@@ -58,9 +58,11 @@ function report(x) {
   list(draft.approvals.map((a) => (a.decision === 'BY_AAR_01' ? `${a.gate}: by the signature on AAR-01${aar ? '' : ', which is still missing'} ${aar ? REF.aar : REF.draft}` : `${a.gate}: ${a.decision}${a.approver ? ` by ${cell(a.approver)} (${a.role}) on ${day(a.decided_at)}` : `, asked of the ${a.role}`} ${ref(...manifest.files.filter((f) => f.sha256 === a.sha256).map((f) => f.path)) || REF.draft}`)), `The criteria ask for no approval ${REF.criteria}`);
   list(draft.overrides.map((o) => `Override of ${cell(o.criterion_id)} by ${cell(o.approver)}, from ${day(o.issued_at)} to ${day(o.expires_at)}: ${cell(o.reason)} ${ref(...manifest.files.filter((f) => f.sha256 === o.sha256).map((f) => f.path))}`), `No override ${REF.manifest}`);
 
+  // What the maker of the pinned tools says about them: its own statement, inside the signed manifest, not evidence.
+  const told = manifest.pins && Array.isArray(manifest.pins.statements) ? manifest.pins.statements.filter((t) => typeof t === 'string') : [];
   add('## 7. What was not tested', '');
   list([...rows.filter((r) => ['NOT_EVALUATED', 'NOT_VALIDATED'].includes(r.result)).map((r) => `${cell(r.criterion_id)} is ${r.result}: ${cell(r.doc.detail || r.c.statement)} ${r.ref}`),
-    ...draft.residual_risk.filter((t) => !/^\S+ \(G\d, /.test(t)).map((t) => `${cell(t)} ${REF.draft}`)], 'Nothing is listed.');
+    ...draft.residual_risk.filter((t) => !/^\S+ \(G\d, /.test(t)).map((t) => `${cell(t)} ${REF.draft}`), ...told.map((t) => `The tools' maker states: ${cell(t)} ${ref('pins.json')}`)], 'Nothing is listed.');
   add('## 8. Open items', '');
   list([
     ...draft.approvals.filter((a) => a.decision === 'MISSING').map((a) => `${a.gate}: the approval of the ${a.role} is missing ${REF.draft}`),
