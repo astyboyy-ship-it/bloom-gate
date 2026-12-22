@@ -50,6 +50,11 @@ gate report pack --auditor "$AUDITOR" --out audit-report-draft.md
   index gives that file's SHA-256. `statements` in `pins.json` are printed as the tool maker's own words. What only the auditor can say is left open in brackets. A pack that does not verify
   gives no report.
 
+**One release, one session.** A session's trace holds what the agent asked. An agent that never asked leaves a clean one.
+`record.release_outside_session` compares the two: each file the attestation says the release changes must be, by SHA-256,
+what the session left in the workspace. A change made elsewhere counts, and so does a file whose line endings the
+repository converts on checkout.
+
 ## How a gate passes
 
 A gate passes when each of its blocking criteria is PASS and each approval it asks for is there. Anything else stops

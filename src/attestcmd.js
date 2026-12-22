@@ -19,7 +19,7 @@ const { snapshot, findRepo } = require('./snapshot');
 const ledger = require('./ledger');
 const { GateError, flags, last, count } = require('./util');
 const CR = require('./criteria');
-const BN = require('./bench');
+const bench = () => require('./bench'); // the only file here that opens a connection: loaded for --bench and gate bench alone
 
 const VALUED = ['base', 'target', 'prove', 'setup', 'timeout', 'counts', 'accept', 'env', 'protect', 'out', 'key'];
 VALUED.push('keep', 'sign-cmd', 'signer-key', 'trust', 'for', 'range', 'max', 'boundary', 'boundary-trust', 'intent', 'pq', 'pq-key', 'trust-pq', 'boundary-trust-pq', 'criteria', 'criteria-trust', 'criteria-sha256', 'results', 'bench', 'bench-dir');
@@ -51,7 +51,7 @@ function protector(r, B, prove, lock, rules, extra) {
 
 async function runIn(r, tree, o) {
   const dir = C.checkout(r, tree, o.benchDir);
-  const run = o.bench ? (cmd, x) => BN.runOn(o.bench, cmd, x) : C.run;
+  const run = o.bench ? (cmd, x) => bench().runOn(o.bench, cmd, x) : C.run;
   // x: the last command's result. A failed setup is recorded with the proof never run (exit null).
   const record = (setupExit, x, ran) => ({
     tree,
@@ -115,7 +115,7 @@ async function attest(argv, r, readLock) {
   const restore = C.restoreList(r, B, T, (p) => protect(p) && !kept.includes(p));
   const runTree = C.compose(r, target.tree, restore);
   const env = C.cleanEnv(f.env || []);
-  const o = { prove, setup: last(f, 'setup', null), env: env.env, timeoutMs: timeout * 1000, echo: !f.quiet, ...(f.bench && { bench: BN.address(last(f, 'bench')), benchDir: path.resolve(last(f, 'bench-dir')) }) };
+  const o = { prove, setup: last(f, 'setup', null), env: env.env, timeoutMs: timeout * 1000, echo: !f.quiet, ...(f.bench && { bench: bench().address(last(f, 'bench')), benchDir: path.resolve(last(f, 'bench-dir')) }) };
   const note = (what, tree) => o.echo && process.stderr.write(`bloom-gate attest: ${what} run, tree ${short(tree)}: ${prove}\n`);
   note('base', base.tree);
   const baseline = counts === 'on' ? await runIn(r, base.tree, o) : null;
@@ -130,6 +130,7 @@ async function attest(argv, r, readLock) {
       prove, setup: o.setup, timeout_s: timeout, counts, accepted, kept, env: env.names, ...(o.bench && { bench: 'separate' }),
       protected: { count: protectedPaths.length, sha256: C.sha256(protectedPaths.join('\n')) },
     },
+    changes: C.digests({ T, list }, r),
     integrity,
     runs: { baseline, target: targetRun },
     env_sha256: env.digest,

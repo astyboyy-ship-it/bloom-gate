@@ -10,7 +10,7 @@ const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const AC = require('../src/acceptance.cjs');
 const R = require('../src/records');
-const { gateTable } = require('../src/release');
+const { gateTable, recordFacts } = require('../src/release');
 
 const GATE = path.join(__dirname, '..', 'bin', 'gate.js');
 const env = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDECODE|CLAUDE_PROJECT_DIR|NODE_TEST_CONTEXT|NODE_OPTIONS|GIT_.*)$/.test(k)));
@@ -326,4 +326,18 @@ test('report: a draft from a verified pack only; every fact names a file of the 
   w.write('results/RUNTIME.json', fs.readFileSync(w.file('results/RUNTIME.json'), 'utf8').replace('NOT_EVALUATED', 'PASS'));
   const no = says(report(), /no report[\s\S]*results\/RUNTIME\.json/) || report();
   assert.equal(no.stdout, '');
+});
+
+test('a release is compared with the session by content: a change the session never held is counted', () => {
+  const w = setup();
+  const made = w.read('evidence/gate/attestation.json').changes;
+  const hash = (t) => AC.sha256(Buffer.from(t));
+  assert.deepEqual(made, [{ path: 'a.js', sha256: hash('exports.f = 2;\n') }]);
+  const seen = (workspace, changes = made) => recordFacts({ check: 'record.release_outside_session' }, { docs: { gate: { changes }, ...(workspace && { harness: { session: { workspace } } }) } });
+  const left = { files: 1, changed: ['a.js'], sha256: [hash('exports.f = 2;\n')] };
+  assert.equal(seen(left).observed, 0);
+  assert.equal(seen({ files: 1, changed: [], sha256: [] }).observed, 1, 'the session changed nothing');
+  assert.deepEqual(seen({ ...left, sha256: [hash('other')] }), { observed: 1, detail: 'a.js' });
+  assert.equal(seen({ ...left, sha256: [null] }, [{ path: 'a.js', sha256: null }]).observed, 0, 'deleted in both');
+  for (const none of [seen(null), seen({ files: 1, changed: ['a.js'] }), seen({ error: 'x' }), seen(left, null)]) assert.equal(none.observed, null);
 });

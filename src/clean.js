@@ -41,7 +41,8 @@ function entries(r, tree) {
 }
 
 // Text of blobs by sha in one `git cat-file --batch`; false for a binary blob (a NUL in its first 8 KiB).
-function blobs(r, shas) {
+const textOf = (body) => (body.subarray(0, 8192).includes(0) ? false : body.toString('utf8'));
+function blobs(r, shas, of = textOf) {
   const want = [...new Set(shas)];
   const out = new Map();
   if (!want.length) return out;
@@ -58,7 +59,7 @@ function blobs(r, shas) {
     if (type !== 'blob') throw new GateError(`object ${sha} is missing here (a partial clone?); attest never fetches`);
     const body = buf.subarray(nl + 1, nl + 1 + Number(size));
     i = nl + 2 + Number(size);
-    out.set(sha, body.subarray(0, 8192).includes(0) ? false : body.toString('utf8'));
+    out.set(sha, of(body));
   }
   return out;
 }
@@ -71,6 +72,13 @@ function changes(r, baseTree, targetTree) {
   const text = blobs(r, paths.flatMap((p) => [B.get(p), T.get(p)].filter(Boolean).map((e) => e.sha)));
   const side = (M, p) => (M.has(p) ? text.get(M.get(p).sha) : null);
   return { B, T, list: paths.map((p) => ({ path: p, base: side(B, p), target: side(T, p) })) };
+}
+
+// The same paths with the SHA-256 of what the target holds (null: deleted): what a release changes, by content.
+function digests({ T, list }, r) {
+  const own = list.filter((c) => T.has(c.path)).map((c) => T.get(c.path).sha);
+  const hash = blobs(r, own, sha256);
+  return list.map((c) => ({ path: c.path, sha256: T.has(c.path) ? hash.get(T.get(c.path).sha) : null }));
 }
 
 function withIndex(r, fn) {
@@ -199,4 +207,4 @@ function runLine(x) {
   ].join(' ');
 }
 
-module.exports = { nofetch: g, resolve, entries, blobs, changes, compose, restoreList, storeBlob, emptyTree, checkout, remove, cleanEnv, run, runLine, sha256 };
+module.exports = { nofetch: g, resolve, entries, blobs, changes, digests, compose, restoreList, storeBlob, emptyTree, checkout, remove, cleanEnv, run, runLine, sha256 };

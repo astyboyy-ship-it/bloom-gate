@@ -93,6 +93,14 @@ function recordFacts(c, ctx) {
     }
     case 'record.subject_trees':
       return ctx.trees.length ? { observed: new Set(ctx.trees.map(([, t]) => t)).size, detail: ctx.trees.map(([k, t]) => `${k} ${t.slice(0, 12)}`).join('; ') } : { observed: null, detail: 'no release evidence names a tree' };
+    // A session says what was decided; only this ties it to the release: an agent that never asked leaves a clean session.
+    case 'record.release_outside_session': {
+      const [w, made] = [ctx.docs.harness && ctx.docs.harness.session.workspace, ctx.docs.gate && ctx.docs.gate.changes];
+      if (!w || !Array.isArray(w.sha256) || !made) return { observed: null, detail: w && made ? 'the session does not say what it left in the workspace' : 'this needs an attestation and a decision service session' };
+      const left = new Map(w.changed.map((p, i) => [p, w.sha256[i]]));
+      const other = made.filter((c) => !left.has(c.path) || left.get(c.path) !== c.sha256).map((c) => c.path);
+      return { observed: other.length, detail: other.length ? other.slice(0, 20).join('; ') : `${made.length} changed files, each as the session left it` };
+    }
     default:
       return { observed: null, detail: 'this version of Bloom Gate does not evaluate this check' };
   }
@@ -213,4 +221,4 @@ function draftOf(ctx, manifestSha) {
   };
 }
 
-module.exports = { TOOLS, NAMES, LIMITS, json, shaOf, toolsDir, codeOf, filesOf, assess, gateTable, draftOf };
+module.exports = { TOOLS, NAMES, LIMITS, json, shaOf, toolsDir, codeOf, filesOf, assess, gateTable, draftOf, recordFacts };
