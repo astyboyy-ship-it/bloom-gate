@@ -18,6 +18,8 @@
 //   gate verify <attestation> [--trust key [--trust-pq ALG:key]]   check one offline;  gate audit   read past commits
 //                         (src/attestcmd.js)
 //   gate receive-check <old> <new> <ref> --trust key   for a git pre-receive hook: no attestation, no workflow (src/receive.js)
+//   gate record keygen|criteria|register|approval|override   an auditor's signed records (src/releasecmd.js)
+//   gate evaluate <pack> --auditor key --key controls.pem;  gate verify-pack <pack> --auditor key;  gate accept <pack>
 // Runtime state: <git dir>/gate/ (lock.json, rules.jsonl, log.jsonl, index, archive/).
 const fs = require('node:fs');
 const path = require('node:path');
@@ -367,8 +369,9 @@ function cmdHooks(argv) {
 const cmdRule = (argv) => ledger.cmd(argv, mustRepo(), isAgent() ? 'agent' : 'human', log);
 const cmdAttest = (argv) => require('../src/attestcmd').attest(argv, mustRepo(), readLock);
 const cmdAudit = (argv) => require('../src/attestcmd').audit(argv, mustRepo(), readLock);
+const release = (name) => (argv) => require('../src/releasecmd')[name](argv);
 
-const cmds = { init: cmdInit, spec: cmdSpec, hook: cmdHook, prove: cmdProve, verify: cmdVerify, unlock: cmdUnlock, hooks: cmdHooks, rule: cmdRule, signal: cmdSignal, attest: cmdAttest, audit: cmdAudit, 'receive-check': (argv) => require('../src/receive').receiveCheck(argv) };
+const cmds = { init: cmdInit, spec: cmdSpec, hook: cmdHook, prove: cmdProve, verify: cmdVerify, unlock: cmdUnlock, hooks: cmdHooks, rule: cmdRule, signal: cmdSignal, attest: cmdAttest, audit: cmdAudit, 'receive-check': (argv) => require('../src/receive').receiveCheck(argv), record: release('record'), evaluate: release('evaluate'), 'verify-pack': release('verifyPack'), accept: release('accept') };
 const [cmd, ...rest] = process.argv.slice(2);
 if (!cmds[cmd]) {
   process.stderr.write(`usage: gate ${Object.keys(cmds).join('|')}\n`);

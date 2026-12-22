@@ -91,6 +91,7 @@ gate unlock                   # human only: archives the lock to .git/gate/archi
 | `gate signal` | anyone | HIT, BORDERLINE or MISS from named checks on this tree; writes no gate state |
 | `gate attest` | CI, or a human | judges a change from a clean tree with the base's tests put back; writes a signed attestation |
 | `gate receive-check` | git, on the receiving side | refuses a push that touches a workflow, hook or policy file without a PROVEN attestation of that tree |
+| `gate record`, `gate evaluate`, `gate accept`, `gate verify-pack` | auditor, controls, auditor, anyone | an auditor's release record around the evidence of Boundary, Gate, Harness and Seal ([docs/release.md](docs/release.md)) |
 | `gate audit` | anyone | reads past commits for weakened tests and checks; runs nothing |
 
 Wired hooks: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `Stop`.
@@ -105,12 +106,11 @@ install. Each repo keeps its own `.git/gate/`; on Windows, hook commands run in 
 ## Attest: a verdict a third party can check
 
 `gate attest --base main` judges the working tree (or `--target <ref>`) the way CI should, from git
-objects only. It puts every base file named as a test, plus runner and proof files, back into a clean
-tree, so a weakened file of those is never the one that runs. It runs the proof there with a timeout and a short environment, and
-compares test counts with a run of the base: an implementation that ends the test process early exits
-0 and is still caught. It reads the diff for removed or tautological assertions, skips, `.only`,
-looser tolerances, suppressions and empty catches. It signs a `gate-attestation.json` that
-`gate verify <file> --trust <key>` checks offline. `gate audit` reads past commits the same way.
+objects only. It puts every base file named as a test, plus runner and proof files, back into a clean tree, so a
+weakened file of those is never the one that runs. It runs the proof there with a timeout and a short environment, and
+compares test counts with a run of the base: an implementation that ends the test process early exits 0 and is still
+caught. It reads the diff for removed or tautological assertions, skips, `.only`, looser tolerances, suppressions and
+empty catches. It signs a `gate-attestation.json` that `gate verify <file> --trust <key>` checks offline. `gate audit` reads past commits the same way.
 `--black-box` chains three hashes into it: a counterparty intent record, the bloom-boundary proof
 locked to it, and the final tree. No input is a prompt, a transcript or model output, and `gate verify --worktree`
 says `STALE_PROOF` once a file changes. Codes, schema, signers and limits: [docs/attest.md](docs/attest.md); an auditor's signed criteria: [docs/criteria.md](docs/criteria.md).
