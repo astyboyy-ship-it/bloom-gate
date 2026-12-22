@@ -44,7 +44,8 @@ gate report pack --auditor "$AUDITOR" --out audit-report-draft.md
 - **`gate accept`** signs AAR-01. It refuses a pack that does not verify and a key without the auditor role. The
   decision is the recommendation, or `--decision REJECTED --reason "..."`: stricter than the evidence, never kinder.
   With `--sign-cmd "<command>" --signer-key <key>` the private key never reaches this program: the command reads the
-  message on stdin and prints the Ed25519 signature in base64.
+  message on stdin and prints the Ed25519 signature in base64. With plain OpenSSL (3.0 and later; it needs the message in
+  a file) in a POSIX shell: `--sign-cmd 'cat > m && openssl pkeyutl -sign -rawin -inkey auditor.pem -in m | openssl base64 -A'`.
 - **`gate report`** writes a draft audit report in Markdown from a pack that verifies: scope, method, who held which key,
   one finding per criterion, what was not tested and open items. Each line that states a fact names its file, and the
   index gives that file's SHA-256. `statements` in `pins.json` are printed as the tool maker's own words. What only the auditor can say is left open in brackets. A pack that does not verify
