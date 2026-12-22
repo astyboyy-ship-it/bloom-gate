@@ -89,9 +89,9 @@ gate unlock                   # human only: archives the lock to .git/gate/archi
 | `gate unlock` | human | refused inside a Claude Code session (`CLAUDECODE` is set) |
 | `gate rule` | human (an agent may add, never change) | `add`, `drop`, `list` standing rules; see below |
 | `gate signal` | anyone | HIT, BORDERLINE or MISS from named checks on this tree; writes no gate state |
-| `gate attest` | CI, or a human | judges a change from a clean tree with the base's tests put back; writes a signed attestation |
+| `gate attest`, `gate bench` | CI, or a human | judges a change from a clean tree with the base's tests put back; writes a signed attestation. `bench` runs the proof in a container that holds no key |
 | `gate receive-check` | git, on the receiving side | refuses a push that touches a workflow, hook or policy file without a PROVEN attestation of that tree |
-| `gate record`, `gate evaluate`, `gate accept`, `gate verify-pack` | auditor, controls, auditor, anyone | an auditor's release record around the evidence of Boundary, Gate, Harness and Seal ([docs/release.md](docs/release.md)) |
+| `gate record`, `gate evaluate`, `gate accept`, `gate verify-pack`, `gate report` | auditor, controls, auditor, anyone, anyone | an auditor's release record around the evidence of Boundary, Gate, Harness and Seal ([docs/release.md](docs/release.md)) |
 | `gate audit` | anyone | reads past commits for weakened tests and checks; runs nothing |
 
 Wired hooks: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `Stop`.

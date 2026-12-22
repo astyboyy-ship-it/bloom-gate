@@ -15,7 +15,7 @@ const KINDS = {
   register: ['bloom-trust-key-register/1', 'BLOOM-TRUST-KEY-REGISTER-v1', ['schema', 'version', 'previous_sha256', 'made_at', 'keys']],
   approval: ['bloom-approval/1', 'BLOOM-APPROVAL-v1', ['schema', 'gate', 'criteria_sha256', 'tree', 'decision', 'decided_at', 'approver', 'reason']],
   override: ['bloom-override/1', 'BLOOM-OVERRIDE-v1', ['schema', 'criterion_id', 'criteria_sha256', 'tree', 'reason', 'issued_at', 'expires_at', 'approver']],
-  manifest: ['bloom-integrity-manifest/1', 'BLOOM-INTEGRITY-MANIFEST-v1', ['schema', 'made_at', 'criteria_sha256', 'register_sha256', 'pins_sha256', 'subject', 'tools', 'files']],
+  manifest: ['bloom-integrity-manifest/1', 'BLOOM-INTEGRITY-MANIFEST-v1', ['schema', 'made_at', 'criteria_sha256', 'register_sha256', 'pins_sha256', 'pins', 'subject', 'tools', 'files']],
   aar: ['bloom-acceptance-record/1', 'BLOOM-ACCEPTANCE-RECORD-v1', null],
 };
 const HOUR = 3600000;
@@ -52,7 +52,7 @@ const SHAPES = {
     need(AC.isTime(d.issued_at) && AC.isTime(d.expires_at) && AC.before(d.issued_at, d.expires_at), 'issued_at, and an expires_at after it');
   },
   manifest(d, need) {
-    need(AC.isTime(d.made_at) && hash(d.criteria_sha256) && hash(d.register_sha256) && orNull(hash, d.pins_sha256), 'made_at, criteria_sha256, register_sha256, pins_sha256');
+    need(AC.isTime(d.made_at) && hash(d.criteria_sha256) && hash(d.register_sha256) && orNull(hash, d.pins_sha256) && orNull(obj, d.pins), 'made_at, criteria_sha256, register_sha256, pins_sha256, pins');
     need(obj(d.subject) && str(d.subject.repo) && [d.subject.base_tree, d.subject.tree].every((t) => orNull(tree, t)), 'subject: repo, base_tree, tree');
     need(Array.isArray(d.tools) && d.tools.every((t) => obj(t) && str(t.name) && hash(t.sha256)), 'tools');
     need(Array.isArray(d.files) && d.files.every((x) => obj(x) && str(x.path) && hash(x.sha256) && Number.isInteger(x.size)), 'files: path, sha256, size');

@@ -1,5 +1,5 @@
 'use strict';
-// gate record, evaluate, verify-pack and accept: an auditor's release record around the evidence of Boundary, Gate,
+// gate record, evaluate, verify-pack, accept and report: an auditor's release record around the evidence of Boundary, Gate,
 // Harness and Seal (docs/release.md). Who runs what: the auditor (record, accept), the protected tools (evaluate, with
 // the controls key), anyone (verify-pack: no key, no network, nothing written). The generator runs none of them.
 const crypto = require('node:crypto');
@@ -9,6 +9,7 @@ const AC = require('./acceptance.cjs');
 const A = require('./attest');
 const R = require('./records');
 const L = require('./release');
+const V = require('./recheck');
 const { GateError, flags, last } = require('./util');
 
 const say = (lines) => process.stdout.write(`${lines.join('\n')}\n`);
@@ -130,8 +131,7 @@ const record = (argv) => refusing(() => {
 });
 
 const table = (d) => [
-  ...d.results.map((r) => `  ${r.gate} ${r.criterion_id}: ${r.effective}${r.effective === r.result ? '' : ` (was ${r.result})`}, ${r.severity}`),
-  'gates:',
+  ...d.results.map((r) => `  ${r.gate} ${r.criterion_id}: ${r.effective}${r.effective === r.result ? '' : ` (was ${r.result})`}, ${r.severity}`), 'gates:',
   ...d.gates.map((g) => `  ${g.gate} ${g.name}: ${g.status}${g.why.length ? ` (${g.why.join('; ')})` : ''}`),
 ];
 const refused = (title, problems) => {
@@ -156,7 +156,7 @@ const evaluate = (argv) => refusing(() => {
   if (problems.length) return refused('Bloom Gate evaluation', problems);
   const { subject } = ctx;
   const manifest = R.signRecord('manifest', {
-    made_at: seconds(), criteria_sha256: ctx.bound.sha256, register_sha256: ctx.register.sha256, pins_sha256: L.shaOf(path.join(pack, L.NAMES.pins)), subject,
+    made_at: seconds(), criteria_sha256: ctx.bound.sha256, register_sha256: ctx.register.sha256, pins_sha256: L.shaOf(path.join(pack, L.NAMES.pins)), pins: L.json(path.join(pack, L.NAMES.pins)), subject,
     tools: ['gate', ...Object.keys(ctx.docs).filter((k) => k !== 'gate')].map((k) => ({ name: `bloom-${k}`, sha256: L.codeOf(k === 'gate' ? path.join(__dirname, '..') : path.join(tools, `bloom-${k}`)) })),
     files: L.filesOf(pack),
   }, signer);
@@ -167,53 +167,7 @@ const evaluate = (argv) => refusing(() => {
   return draft.recommendation.startsWith('ACCEPTED') ? 0 : 1;
 });
 
-// What verify-pack and accept both do. Returns every problem, and the draft worked out again.
-function recheck(pack, f) {
-  const auditor = auditorOf(f);
-  const at = atOf(f);
-  const file = (n) => path.join(pack, n);
-  const manifest = L.json(file(L.NAMES.manifest));
-  const problems = R.recordProblems('manifest', manifest).map((x) => `${L.NAMES.manifest}: ${x}`);
-  if (problems.length) return { problems };
-  const here = new Map(L.filesOf(pack).map((x) => [x.path, x]));
-  for (const x of manifest.files) {
-    const y = here.get(x.path);
-    if (!y) problems.push(`${x.path}: missing from the pack`);
-    else if (y.sha256 !== x.sha256 || y.size !== x.size) problems.push(`${x.path}: not the file the integrity manifest names (sha256 ${y.sha256.slice(0, 12)}, expected ${x.sha256.slice(0, 12)})`);
-    here.delete(x.path);
-  }
-  for (const p of here.keys()) problems.push(`${p}: in the pack, but not in the integrity manifest`);
-  const tools = path.resolve(last(f, 'tools', L.toolsDir()));
-  const { problems: more, ctx } = L.assess(pack, { auditor, at, tools, subject: manifest.subject });
-  const by = ctx.register.refuse(manifest.signer.public_key, 'controls', manifest.made_at);
-  if (by) problems.push(`${L.NAMES.manifest}: ${by}`);
-  if (manifest.criteria_sha256 !== ctx.bound.sha256) problems.push(`${L.NAMES.manifest}: made under other criteria`);
-  if (manifest.register_sha256 !== ctx.register.sha256) problems.push(`${L.NAMES.manifest}: made with another trust-key register`);
-  if (manifest.pins_sha256 !== L.shaOf(file(L.NAMES.pins))) problems.push(`${L.NAMES.manifest}: made with other pins`);
-  problems.push(...more);
-  if (f.tree && last(f, 'tree') !== ctx.subject.tree) problems.push(`the pack is about tree ${ctx.subject.tree}, not ${last(f, 'tree')}`);
-  if (problems.length) return { problems };
-  const draft = L.draftOf(ctx, L.shaOf(file(L.NAMES.manifest)));
-  if (AC.canonical(L.json(file(L.NAMES.draft))) !== AC.canonical(draft)) problems.push(`${L.NAMES.draft}: not what the evidence gives`);
-  const aar = L.json(file(L.NAMES.aar));
-  if (fs.existsSync(file(L.NAMES.aar))) problems.push(...aarProblems(aar, draft, ctx.register, at).map((x) => `${L.NAMES.aar}: ${x}`));
-  const notes = manifest.tools.filter((t) => L.codeOf(t.name === 'bloom-gate' ? path.join(__dirname, '..') : path.join(tools, t.name)) !== t.sha256).map((t) => `${t.name} here is not the same code as the one that made this pack`);
-  return { problems, draft, aar, manifest, register: ctx.register, notes };
-}
-// A decision may be stricter than the evidence, never kinder.
-const mayDecide = (recommendation) => [...new Set([recommendation, 'REJECTED'])];
-function aarProblems(aar, draft, register, at) {
-  const p = R.recordProblems('aar', aar);
-  if (p.length) return p;
-  const { decision, decided_at, auditor: _a, reason, signer, digest: _d, signature: _s, ...body } = aar;
-  const by = register.refuse(signer.public_key, 'auditor', decided_at);
-  if (by) p.push(by);
-  if (AC.canonical(body) !== AC.canonical(draft)) p.push('it is not about this evidence');
-  if (!mayDecide(draft.recommendation).includes(decision)) p.push(`it says ${decision}, the evidence allows ${mayDecide(draft.recommendation).join(' or ')}`);
-  if (decision !== draft.recommendation && !reason) p.push('it goes against the recommendation and gives no reason');
-  if (AC.before(at, decided_at)) p.push(`it is dated ${decided_at}, later than now`);
-  return p;
-}
+const recheck = (pack, f) => V.recheck(pack, { auditor: auditorOf(f), at: atOf(f), tools: path.resolve(last(f, 'tools', L.toolsDir())), tree: last(f, 'tree', null) });
 
 const verifyPack = (argv) => refusing(() => {
   const { f, pos } = parse(argv);
@@ -235,11 +189,25 @@ const accept = (argv) => refusing(() => {
   const signer = signerOf(f);
   const now = seconds();
   const doc = AC.sealDoc(R.KINDS.aar[1], { ...r.draft, decision: last(f, 'decision', r.draft.recommendation), decided_at: now, auditor: last(f, 'name') || r.register.name(signer.public_key) || '-', ...(f.reason && { reason: last(f, 'reason') }) }, signer);
-  const bad = aarProblems(doc, r.draft, r.register, new Date().toISOString());
+  const bad = V.aarProblems(doc, r.draft, r.register, new Date().toISOString());
   if (bad.length) return refused('AAR-01 was not signed', bad);
   writeNew(path.join(pack, L.NAMES.aar), pretty(doc));
   say([`AAR-01: ${doc.decision} by ${doc.auditor} at ${now}`, `written: ${path.join(pack, L.NAMES.aar)}`]);
   return 0;
 });
 
-module.exports = { record, evaluate, verifyPack, accept };
+// A draft report from a pack that verifies now. A refusal goes to stderr, so a report is never a half one.
+const report = (argv) => refusing(() => {
+  const { f, pos } = parse(argv);
+  const pack = packOf(pos[0]);
+  const r = recheck(pack, f);
+  if (r.problems.length) throw new GateError(`no report: the pack does not verify\n${r.problems.map((p) => `  - ${p}`).join('\n')}`);
+  const outside = [L.NAMES.manifest, L.NAMES.draft, L.NAMES.aar].filter((n) => fs.existsSync(path.join(pack, n))).map((n) => ({ path: n, sha256: L.shaOf(path.join(pack, n)), size: fs.statSync(path.join(pack, n)).size }));
+  const results = new Map(r.draft.results.map((x) => [x.criterion_id, L.json(path.join(pack, 'results', `${x.criterion_id}.json`))]));
+  const text = require('./report').report({ ...r, criteria: r.ctx.bound.criteria, docs: r.ctx.docs, results, outside });
+  if (f.out) writeNew(last(f, 'out'), text);
+  else process.stdout.write(text);
+  return 0;
+});
+
+module.exports = { record, evaluate, verifyPack, accept, report };

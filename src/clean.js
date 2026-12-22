@@ -4,7 +4,7 @@
 // Every git call sets GIT_NO_LAZY_FETCH, so a partial clone cannot fetch a missing object (git 2.44+).
 // A run is controlled, not sandboxed: a clean directory, a short list of environment variables, a
 // timeout that kills the whole process tree, and hashes of what it printed. It can still read files
-// outside its directory or use the network if the command does.
+// outside its directory or use the network if the command does; src/bench.js runs it where there is nothing to read.
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -118,9 +118,9 @@ function restoreList(r, B, T, protect) {
 }
 const emptyTree = (r) => must(g(r, ['hash-object', '-t', 'tree', '--stdin'], {}, ''), 'hash-object').trim();
 
-// A fresh directory holding exactly the files of a tree.
-function checkout(r, tree) {
-  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'bloom-gate-clean-')));
+// A fresh directory holding exactly the files of a tree, in the temp folder or in the one shared with a bench.
+function checkout(r, tree, where = os.tmpdir()) {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(where, 'bloom-gate-clean-')));
   withIndex(r, (env) => {
     must(g(r, ['read-tree', tree], env), 'read-tree');
     must(g(r, ['checkout-index', '-a', '-f', `--prefix=${dir.replace(/\\/g, '/')}/`], env), 'checkout-index');

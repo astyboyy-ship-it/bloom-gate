@@ -270,3 +270,58 @@ test('record: a private key or a record is never written over, and a malformed o
   says(gate(w.top, 'verify-pack', w.pack, ...w.root, '--force', 'x'), /unknown option --force/);
   says(gate(w.top, 'verify-pack', w.pack), /--auditor is needed/);
 });
+
+test('a replacement names the release it replaces, and only a record an auditor signed', () => {
+  const old = setup();
+  ok(old.evaluate());
+  ok(old.accept());
+  const w = setup();
+  const { digest: _d, signature: _s, signer: _k, ...plain } = old.read('aar-01.json');
+  const put = (by) => w.write('previous-aar-01.json', AC.sealDoc(R.KINDS.aar[1], { ...plain, decided_at: new Date().toISOString() }, signer(by)));
+  put(w.generator);
+  says(w.evaluate(), /previous-aar-01\.json: it is signed by \S+, which is not in the trust-key register/);
+  put(w.auditor);
+  ok(w.evaluate());
+  const { rollback } = w.read('aar-01.draft.json');
+  assert.deepEqual(rollback, { tree: old.tree, decision: 'ACCEPTED', aar_sha256: AC.sha256(fs.readFileSync(w.file('previous-aar-01.json'))) });
+  ok(w.verify());
+});
+
+test('the pins are inside the signed manifest: an image digest swapped in either place is refused', () => {
+  const w = setup();
+  w.write('pins.json', { base_image: `node@sha256:${'a'.repeat(64)}` });
+  ok(w.evaluate());
+  const m = w.read('integrity-manifest.json');
+  assert.equal(m.pins.base_image, `node@sha256:${'a'.repeat(64)}`);
+  ok(w.verify());
+  w.write('pins.json', { base_image: `node@sha256:${'b'.repeat(64)}` });
+  says(w.verify(), /pins\.json: not the file the integrity manifest names/);
+  w.write('pins.json', { base_image: `node@sha256:${'a'.repeat(64)}` });
+  w.write('integrity-manifest.json', { ...m, pins: { base_image: `node@sha256:${'b'.repeat(64)}` } });
+  says(w.verify(), /integrity-manifest\.json: the content does not match its digest/);
+});
+
+test('report: a draft from a verified pack only; every fact names a file of the index, and evidence text is never markup', () => {
+  const w = setup({ scope: { system: 'Shop <script>x</script> | [y](http://z)', repo: 'shop', statement: 'the change', out_of_scope: 'the database' } });
+  const report = (...more) => gate(w.top, 'report', w.pack, ...w.root, ...more);
+  says(report(), /no report: the pack does not verify/);
+  ok(w.evaluate());
+  const text = ok(report()).stdout;
+  assert.match(text, /^# Audit report \(draft\)/);
+  assert.match(text, /AAR-01 is not signed\. This report states no acceptance/);
+  assert.match(text, /### RUNTIME: NOT_EVALUATED[\s\S]*there is no evidence\/harness/);
+  assert.match(text, /## 7\. What was not tested\n\n- RUNTIME is NOT_EVALUATED/);
+  assert.ok(!/(?<!\\)<script|(?<!\\)\]\(http/.test(text), 'names from the evidence are escaped');
+  const index = new Map([...text.split('## 9. Evidence index')[1].matchAll(/^\| (\d+) \| `([^`]+)` \| `([0-9a-f]{64})` \|/gm)].map((m) => [m[1], [m[2].replace(/\\/g, ''), m[3]]]));
+  const used = new Set([...text.matchAll(/\[(\d+)\]/g)].map((m) => m[1]));
+  assert.ok(used.size > 5 && [...used].every((n) => index.has(n)), 'each number is in the index');
+  for (const [p, sha] of index.values()) assert.equal(AC.sha256(fs.readFileSync(w.file(p))), sha, p);
+  const facts = text.split('## 9.')[0].split('\n').filter((l) => /^(- |\| [A-Z])/.test(l) && !/^\| (Criterion|Gate|Auditor|Repository) \|/.test(l) && !/bracketed/.test(l));
+  assert.deepEqual(facts.filter((l) => !/\[\d+\]/.test(l) && !/not named/.test(l)), [], 'each fact names a file');
+  ok(w.accept());
+  assert.match(ok(report('--out', path.join(w.top, 'r.md'))).stdout, /^$/);
+  assert.match(fs.readFileSync(path.join(w.top, 'r.md'), 'utf8'), /AAR-01 was signed by A\\?\. Auditor on .*\*\*ACCEPTED\*\* \[\d+\]/);
+  w.write('results/RUNTIME.json', fs.readFileSync(w.file('results/RUNTIME.json'), 'utf8').replace('NOT_EVALUATED', 'PASS'));
+  const no = says(report(), /no report[\s\S]*results\/RUNTIME\.json/) || report();
+  assert.equal(no.stdout, '');
+});

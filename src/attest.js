@@ -117,6 +117,7 @@ function shapeProblems(d) {
   need(Number.isInteger(pol.timeout_s) && pol.timeout_s > 0 && ['on', 'off'].includes(pol.counts), 'policy.timeout_s or policy.counts');
   need(Array.isArray(pol.accepted) && pol.accepted.every((c) => Object.hasOwn(FINDINGS, c)), 'policy.accepted');
   need(['env', 'kept'].every((k) => Array.isArray(pol[k]) && pol[k].every((x) => typeof x === 'string')), 'policy.env or policy.kept');
+  need(pol.bench === undefined || pol.bench === 'separate', 'policy.bench');
   need(obj(pol.protected) && int(pol.protected.count) && H64.test(pol.protected.sha256), 'policy.protected');
   need(Array.isArray(d.integrity) && d.integrity.every((f) => obj(f) && Object.hasOwn(FINDINGS, f.code) && typeof f.file === 'string' && typeof f.detail === 'string' && (f.approved === undefined || (f.approved === true && H64.test(f.sha256) && obj(d.criteria)))), 'integrity');
   need(d.criteria === undefined || (obj(d.criteria) && typeof d.criteria.id === 'string' && int(d.criteria.version) && H64.test(d.criteria.sha256)), 'criteria');

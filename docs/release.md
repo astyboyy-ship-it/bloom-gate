@@ -12,7 +12,7 @@ what, and one signed answer. That is an evidence pack. The generator never holds
 ## The pack
 
 ```
-acceptance-criteria.json   trust-keys.json   pins.json (optional)
+acceptance-criteria.json   trust-keys.json   pins.json, previous-aar-01.json (optional)
 evidence/boundary/boundary-proof.json   evidence/gate/attestation.json
 evidence/harness/harness-proof.json     evidence/seal/receipt.json
 approvals/   overrides/   results/<criterion id>.json
@@ -31,6 +31,7 @@ gate attest --base main --key controls.pem --criteria pack/acceptance-criteria.j
 gate evaluate pack --auditor "$AUDITOR" --key controls.pem
 gate verify-pack pack --auditor "$AUDITOR"
 gate accept pack --auditor "$AUDITOR" --key auditor.pem
+gate report pack --auditor "$AUDITOR" --out audit-report-draft.md
 ```
 
 - **`gate evaluate`** has each tool confirm its own evidence: it runs that tool's `verify`, from a folder beside this
@@ -44,6 +45,10 @@ gate accept pack --auditor "$AUDITOR" --key auditor.pem
   decision is the recommendation, or `--decision REJECTED --reason "..."`: stricter than the evidence, never kinder.
   With `--sign-cmd "<command>" --signer-key <key>` the private key never reaches this program: the command reads the
   message on stdin and prints the Ed25519 signature in base64.
+- **`gate report`** writes a draft audit report in Markdown from a pack that verifies: scope, method, who held which key,
+  one finding per criterion, what was not tested and open items. Each line that states a fact names its file, and the
+  index gives that file's SHA-256. What only the auditor can say is left open in brackets. A pack that does not verify
+  gives no report.
 
 ## How a gate passes
 
@@ -63,6 +68,9 @@ later ones name the result. An approval for another tree, or for another version
 **An override** covers one criterion, for one tree, for at most `overrides.max_hours`. The EvaluationResult keeps its
 real value and is listed as overridden. Once the override has expired, the pack no longer verifies: what it covered is
 no longer accepted. `--at <time>` asks how things stood at an earlier time.
+
+**A replacement (G6)** is a new pack for the new tree. Put the signed AAR-01 of the release it replaces in the pack as
+`previous-aar-01.json`: AAR-01 then names that tree and record as the way back (`rollback`).
 
 **A revoked key** never counts, whatever the date on what it signed. `gate record register --previous <file> --revoke
 <key>` makes the next version, which names the one before it by SHA-256.

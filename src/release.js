@@ -4,6 +4,7 @@
 //
 //   acceptance-criteria.json  trust-keys.json  pins.json (optional)
 //   evidence/{boundary,gate,harness,seal}/   approvals/   overrides/   results/<criterion id>.json
+//   previous-aar-01.json (optional: the signed record of the release this one replaces)
 //   integrity-manifest.json (controls)   aar-01.draft.json (unsigned)   aar-01.json (the auditor)
 //
 // Each evidence file is confirmed by the tool that owns it (its own `verify`, run from a folder beside this one or
@@ -23,7 +24,7 @@ const TOOLS = {
   harness: { file: 'evidence/harness/harness-proof.json', bin: 'bloom-harness/bin/bloom-harness.mjs' },
   seal: { file: 'evidence/seal/receipt.json', bin: 'bloom-seal/bin/bloom-seal.mjs' },
 };
-const NAMES = { criteria: 'acceptance-criteria.json', register: 'trust-keys.json', pins: 'pins.json', manifest: 'integrity-manifest.json', draft: 'aar-01.draft.json', aar: 'aar-01.json' };
+const NAMES = { criteria: 'acceptance-criteria.json', register: 'trust-keys.json', pins: 'pins.json', manifest: 'integrity-manifest.json', draft: 'aar-01.draft.json', aar: 'aar-01.json', previous: 'previous-aar-01.json' };
 const LIMITS = [
   'The evidence shows what these checks observed. It does not show that the work is free of defects.',
   'Whoever holds the controls key, runs the host or runs the container engine could make false evidence.',
@@ -134,6 +135,13 @@ function assess(pack, o) {
   });
   ctx.approvals = records('approval', 'approvals', R.approvalProblems);
   ctx.overrides = records('override', 'overrides', R.overrideProblems);
+  if (fs.existsSync(path.join(pack, NAMES.previous))) {
+    const old = json(path.join(pack, NAMES.previous));
+    const p = R.recordProblems('aar', old);
+    if (!p.length) p.push(...[register.refuse(old.signer.public_key, 'auditor', old.decided_at)].filter(Boolean));
+    bad(NAMES.previous, p);
+    ctx.rollback = p.length ? null : { tree: old.release.tree, decision: old.decision, aar_sha256: shaOf(path.join(pack, NAMES.previous)) };
+  }
   if (problems.length) return { problems, ctx };
 
   // The results no other tool signed: the record.* criteria, and NOT_EVALUATED for each tool that left no evidence.
@@ -195,7 +203,7 @@ function draftOf(ctx, manifestSha) {
   return {
     schema: R.KINDS.aar[0], record: 'AAR-01', scope, risk_tier, contracts,
     criteria: { id: criteria_id, version, sha256: bound.sha256 }, register_sha256: register.sha256, manifest_sha256: manifestSha,
-    release: subject, results: rows, approvals, gates,
+    release: subject, rollback: ctx.rollback || null, results: rows, approvals, gates,
     overrides: overrides.map((x) => ({ criterion_id: x.doc.criterion_id, reason: x.doc.reason, approver: x.doc.approver, issued_at: x.doc.issued_at, expires_at: x.doc.expires_at, sha256: x.sha256 })),
     residual_risk: [
       ...rows.filter((r) => r.result !== 'PASS').map((r) => `${r.criterion_id} (${r.gate}, ${r.severity}) is ${r.result}${r.effective === 'OVERRIDDEN' ? ', overridden' : ''}.`),

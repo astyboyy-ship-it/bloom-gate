@@ -19,9 +19,10 @@ const { snapshot, findRepo } = require('./snapshot');
 const ledger = require('./ledger');
 const { GateError, flags, last, count } = require('./util');
 const CR = require('./criteria');
+const BN = require('./bench');
 
 const VALUED = ['base', 'target', 'prove', 'setup', 'timeout', 'counts', 'accept', 'env', 'protect', 'out', 'key'];
-VALUED.push('keep', 'sign-cmd', 'signer-key', 'trust', 'for', 'range', 'max', 'boundary', 'boundary-trust', 'intent', 'pq', 'pq-key', 'trust-pq', 'boundary-trust-pq', 'criteria', 'criteria-trust', 'criteria-sha256', 'results');
+VALUED.push('keep', 'sign-cmd', 'signer-key', 'trust', 'for', 'range', 'max', 'boundary', 'boundary-trust', 'intent', 'pq', 'pq-key', 'trust-pq', 'boundary-trust-pq', 'criteria', 'criteria-trust', 'criteria-sha256', 'results', 'bench', 'bench-dir');
 function parse(argv) {
   const f = flags(argv);
   for (const k of VALUED) if ((f[k] || []).includes(true)) throw new GateError(`--${k} needs a value`);
@@ -49,7 +50,8 @@ function protector(r, B, prove, lock, rules, extra) {
 }
 
 async function runIn(r, tree, o) {
-  const dir = C.checkout(r, tree);
+  const dir = C.checkout(r, tree, o.benchDir);
+  const run = o.bench ? (cmd, x) => BN.runOn(o.bench, cmd, x) : C.run;
   // x: the last command's result. A failed setup is recorded with the proof never run (exit null).
   const record = (setupExit, x, ran) => ({
     tree,
@@ -65,9 +67,9 @@ async function runIn(r, tree, o) {
   });
   try {
     const opts = { cwd: dir, env: o.env, timeoutMs: o.timeoutMs, echo: o.echo };
-    const s = o.setup ? await C.run(o.setup, opts) : null;
+    const s = o.setup ? await run(o.setup, opts) : null;
     if (s && s.exit !== 0) return record(s.exit, s, false);
-    return record(s ? s.exit : null, await C.run(o.prove, opts), true);
+    return record(s ? s.exit : null, await run(o.prove, opts), true);
   } finally {
     C.remove(dir);
   }
@@ -95,6 +97,7 @@ async function attest(argv, r, readLock) {
   const signer = PQ.signer(f, r.gateDir, () => (f['sign-cmd'] ? A.commandSigner(last(f, 'sign-cmd'), last(f, 'signer-key')) : f.key ? A.fileSigner(last(f, 'key')) : A.localSigner(r.gateDir)));
   const chain = f['black-box'] ? CH.lock(f) : null; // checked before anything runs (src/chain.js)
   const crit = CR.read(f);
+  if (Boolean(f.bench) !== Boolean(f['bench-dir'])) throw new GateError('--bench <host:port> and --bench-dir <the folder both see> go together');
 
   const base = { ref: f.base ? baseRef : 'lock base tree', ...C.resolve(r, baseRef) };
   let target;
@@ -112,7 +115,7 @@ async function attest(argv, r, readLock) {
   const restore = C.restoreList(r, B, T, (p) => protect(p) && !kept.includes(p));
   const runTree = C.compose(r, target.tree, restore);
   const env = C.cleanEnv(f.env || []);
-  const o = { prove, setup: last(f, 'setup', null), env: env.env, timeoutMs: timeout * 1000, echo: !f.quiet };
+  const o = { prove, setup: last(f, 'setup', null), env: env.env, timeoutMs: timeout * 1000, echo: !f.quiet, ...(f.bench && { bench: BN.address(last(f, 'bench')), benchDir: path.resolve(last(f, 'bench-dir')) }) };
   const note = (what, tree) => o.echo && process.stderr.write(`bloom-gate attest: ${what} run, tree ${short(tree)}: ${prove}\n`);
   note('base', base.tree);
   const baseline = counts === 'on' ? await runIn(r, base.tree, o) : null;
@@ -124,7 +127,7 @@ async function attest(argv, r, readLock) {
     schema: A.SCHEMA,
     subject: { base, target, run_tree: runTree },
     policy: {
-      prove, setup: o.setup, timeout_s: timeout, counts, accepted, kept, env: env.names,
+      prove, setup: o.setup, timeout_s: timeout, counts, accepted, kept, env: env.names, ...(o.bench && { bench: 'separate' }),
       protected: { count: protectedPaths.length, sha256: C.sha256(protectedPaths.join('\n')) },
     },
     integrity,
@@ -145,6 +148,7 @@ async function attest(argv, r, readLock) {
     `base:       ${base.ref} tree ${short(base.tree)}${base.commit ? ` (commit ${short(base.commit)})` : ''}`,
     `target:     ${target.ref} tree ${short(target.tree)}; clean tree ${short(runTree)} with ${restore.length} protected base file(s) put back`,
     `proof:      ${prove}${o.setup ? ` after setup: ${o.setup}` : ''}`,
+    ...(o.bench ? ['ran on:     a separate bench, not beside the signing key (--bench)'] : []),
     `limits:     timeout ${timeout} s, ${env.names.length} environment variables, ${protectedPaths.length} protected files`,
     ...(kept.length ? [`kept:       the target's own copy ran for ${kept.join(', ')} (--keep)`] : []),
     `base run:   ${C.runLine(baseline)}`,

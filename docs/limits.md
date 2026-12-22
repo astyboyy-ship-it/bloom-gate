@@ -48,3 +48,6 @@ first few; this is the full list. The known bypasses, each kept as a `todo` test
   proves the base tests pass, not that the code is right.
 - **Linux and macOS are tested in CI only**: the tests and the demo pass on the `ubuntu`, `macos` and
   `windows` runners with Node 20, 22 and 24. The costs and live runs were measured on Windows.
+- **The bench hides the key, not the truth.** `gate attest --bench` keeps the change's code away from the signing key,
+  the criteria and the evidence. That code can still print a false test summary or stop the bench. Counts against the
+  base and the base's own tests narrow this; a person who reads the diff closes it.

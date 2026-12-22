@@ -31,7 +31,10 @@ gate audit --base main                      # past commits on this branch, read,
    there: `--setup` first if given, a timeout (`--timeout`, default 600 s) that kills the whole process
    tree, and only a short list of environment variables (`PATH`, `HOME`, temp folders, the Windows
    system ones, and `--env NAME`). `NODE_OPTIONS`, `CI`, `CLAUDECODE` and tokens never reach it unless named with `--env`.
-   Output is hashed, never stored.
+   Output is hashed, never stored. The proof runs the change's own code, so on a machine that also holds the
+   signing key, run it elsewhere: `gate bench --listen 0.0.0.0:7071 --root /bench` in a container with no key, and
+   `--bench <host:port> --bench-dir /bench` here. The two share that folder only, and the attestation says
+   `bench: separate`.
 4. **Counts against the base.** The base tree runs the same way, and the clean run must report no
    fewer tests, no fewer passes and no more skips. A run's summary is read from node --test (TAP or
    spec), jest, vitest, mocha, pytest or go test -v output; one this cannot read is a reason, not a
